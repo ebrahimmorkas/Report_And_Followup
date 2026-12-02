@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, qs } from '../../api';
 import Alert from '../../components/Alert';
+import { useLive } from '../../live';
 
 const emptyFilters = { entity: '', action: '', from: '', to: '', q: '' };
 
@@ -79,8 +80,8 @@ export default function AuditLog() {
   const [error, setError] = useState('');
   const [open, setOpen] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       setData(await api.get(`/audit${qs({ ...filters, page, limit: 50 })}`));
@@ -94,6 +95,8 @@ export default function AuditLog() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useLive(['audit'], () => load(true), 1000);
 
   const setFilter = (key) => (e) => {
     setPage(1);

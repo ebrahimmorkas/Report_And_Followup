@@ -7,6 +7,10 @@ export default defineConfig({
   server: {
     port: 5173,
     // Proxy API calls to Express so the HttpOnly cookie is same-origin.
-    proxy: { '/api': 'http://localhost:5000' },
+    proxy: {
+      '/api': 'http://localhost:5000',
+      // Live updates (socket.io).
+      '/socket.io': { target: 'http://localhost:5000', ws: true },
+    },
   },
 });

@@ -4,6 +4,7 @@ import Alert from '../../components/Alert';
 import Modal from '../../components/Modal';
 import BulkUpload from '../../components/BulkUpload';
 import { CATEGORIES, CATEGORY_STYLE } from '../../categories';
+import { useLive } from '../../live';
 
 function ActivityForm({ initial, onSaved, onCancel }) {
   const [form, setForm] = useState({
@@ -92,6 +93,8 @@ export default function Activities() {
   useEffect(() => {
     load();
   }, []);
+
+  useLive(['activities'], () => load());
 
   return (
     <div>

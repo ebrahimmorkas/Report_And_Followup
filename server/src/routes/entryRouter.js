@@ -9,6 +9,8 @@ import { isValidId } from '../utils/http.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
 import { audit } from '../utils/audit.js';
+import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
+import { can, canInJamiat, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
 
 const POPULATE = [
   { path: 'jamiat', select: 'name' },
@@ -45,26 +47,34 @@ export function createEntryRouter(cfg) {
   const router = Router();
   const jcOnly = requireRole(ROLES.JC);
   const adminOnly = requireRole(ROLES.SUPER_ADMIN);
+  const module = cfg.activityFlag === 'showInReport' ? 'report' : 'followup';
 
-  /** Builds the Mongo filter from query params, restricted to the user's Jamiats. Excludes deleted entries. */
+  /** The JC's access in this module (full Jamiats + limited grants), loaded once per request. */
+  const accessOf = async (req) => (req.access ??= await getAccess(req.user, module));
+
+  /**
+   * Builds the Mongo filter from query params. A JC only gets entries of full Jamiats, plus entries
+   * of limited grants that include Read. Excludes deleted entries.
+   */
   async function buildFilter(req) {
     const { jamiat, jamaat, activity, category, from, to } = req.query;
     const filter = { ...NOT_DELETED };
 
-    if (req.user.role !== ROLES.SUPER_ADMIN) {
-      const allowed = req.user.jamiats.map(String);
-      if (jamiat && !allowed.includes(String(jamiat))) return null;
-      filter.jamiat = jamiat ? jamiat : { $in: req.user.jamiats };
-    } else if (jamiat) {
-      filter.jamiat = jamiat;
-    }
-
     for (const val of [jamiat, jamaat, activity]) {
       if (val && !isValidId(val)) return null;
     }
+
+    const and = [];
+    if (req.user.role !== ROLES.SUPER_ADMIN) {
+      const access = await accessOf(req);
+      if (jamiat && !visibleJamiats(access).includes(String(jamiat))) return null;
+      and.push(scopeFilter(access, 'read'));
+      // Follow-ups of activities moved to Report are shown only in "Ready for Report".
+      if (module === 'followup') and.push(notMovedFilter(await movedActivityIds()));
+    }
+    if (jamiat) filter.jamiat = jamiat;
     if (jamaat) filter.jamaat = jamaat;
     // An activity filter also matches new activities done in place of it.
-    const and = [];
     if (activity) and.push({ $or: [{ activity }, { inPlaceOf: activity }] });
     if (category) {
       if (!CATEGORIES.includes(category)) return null;
@@ -137,8 +147,12 @@ export function createEntryRouter(cfg) {
     );
   }
 
-  /** Validates jamaat/activity access and the duplicate rule; returns the full document payload. */
-  async function buildDoc(req, excludeId = null) {
+  /**
+   * Validates jamaat/activity access and the duplicate rule; returns the full document payload.
+   * @param {'create'|'update'} perm  permission needed for a limited grant
+   */
+  async function buildDoc(req, perm, existing = null) {
+    const excludeId = existing?._id ?? null;
     const body = req.body || {};
     const { data, error } = cfg.readPayload(body);
     if (error) return { error };
@@ -146,13 +160,29 @@ export function createEntryRouter(cfg) {
     if (!isValidId(body.jamaat)) return { error: 'Select a Jamaat' };
     const jamaat = await Jamaat.findOne({ _id: body.jamaat, isActive: true }).lean();
     if (!jamaat) return { error: 'Jamaat not found or inactive' };
-    const allowed = req.user.jamiats.some((id) => String(id) === String(jamaat.jamiat));
-    if (!allowed) return { status: 403, error: 'You do not have access to this Jamaat' };
+    const access = await accessOf(req);
+    if (!canInJamiat(access, perm, jamaat.jamiat)) return { status: 403, error: 'You do not have access to this Jamaat' };
     if (!(await Jamiat.exists({ _id: jamaat.jamiat, isActive: true })))
       return { error: 'This Jamiat is inactive' };
 
     const act = await resolveActivity(body);
     if (act.error) return { error: act.error };
+    // Activities moved from Follow-up to Report: new entries only through "Ready for Report".
+    // (Editing a report made from Ready for Report, without changing its activity, is still allowed.)
+    if (act.fields.activityKey !== existing?.activityKey && isMovedEntry(await movedActivityIds(), act.fields)) {
+      return {
+        error:
+          module === 'followup'
+            ? 'This activity has been moved to Report. Its follow-ups are in "Ready for Report".'
+            : 'This activity has been moved from Follow-up to Report. Add its report from "Ready for Report".',
+      };
+    }
+    if (!can(access, perm, { jamiat: jamaat.jamiat, ...act.fields })) {
+      return {
+        status: 403,
+        error: `Your access to this Jamiat is limited and does not allow you to ${perm === 'create' ? 'add' : 'save'} this activity here.`,
+      };
+    }
 
     // One live entry per Jamaat per activity (any date).
     const dup = await findDuplicate(jamaat._id, act.fields.activityKey, excludeId);
@@ -176,10 +206,14 @@ export function createEntryRouter(cfg) {
 
   const loadPopulated = (id) => cfg.Model.findById(id).populate(POPULATE).lean();
 
-  /** Live entry within the JC's Jamiats. */
-  async function findOwned(req) {
+  /** Live entry the JC may act on with `perm` ('update' | 'delete'). */
+  async function findOwned(req, perm) {
     if (!isValidId(req.params.id)) return null;
-    return cfg.Model.findOne({ _id: req.params.id, ...NOT_DELETED, jamiat: { $in: req.user.jamiats } });
+    const access = await accessOf(req);
+    const and = [{ _id: req.params.id, ...NOT_DELETED }, scopeFilter(access, perm)];
+    // Follow-ups of moved activities can only be moved from "Ready for Report", not edited or deleted.
+    if (module === 'followup') and.push(notMovedFilter(await movedActivityIds()));
+    return cfg.Model.findOne({ $and: and });
   }
 
   const describe = (d) => `${activityLabel(d)} in ${d.jamaat?.name} (${d.jamiat?.name})`;
@@ -241,6 +275,12 @@ export function createEntryRouter(cfg) {
     } else {
       // Default order, or sorting by the date column (handled in `sort` above).
       items = await cfg.Model.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).populate(POPULATE).lean();
+    }
+
+    // JC: which rows may be edited / deleted (limited grants may not allow it).
+    if (req.user.role !== ROLES.SUPER_ADMIN) {
+      const access = await accessOf(req);
+      for (const it of items) it.can = { update: can(access, 'update', it), delete: can(access, 'delete', it) };
     }
 
     const total = await totalPromise;
@@ -340,7 +380,7 @@ export function createEntryRouter(cfg) {
 
   // ---------- Create ----------
   router.post('/', jcOnly, async (req, res) => {
-    const { doc, error, status } = await buildDoc(req);
+    const { doc, error, status } = await buildDoc(req, 'create');
     if (error) return res.status(status || 400).json({ message: error });
     const created = await saveWithDuplicateGuard(() => cfg.Model.create({ ...doc, createdBy: req.user._id }), res);
     if (!created) return;
@@ -351,11 +391,11 @@ export function createEntryRouter(cfg) {
 
   // ---------- Update (previous and new values kept in the audit log) ----------
   router.put('/:id', jcOnly, async (req, res) => {
-    const existing = await findOwned(req);
-    if (!existing) return res.status(404).json({ message: 'Entry not found' });
+    const existing = await findOwned(req, 'update');
+    if (!existing) return res.status(404).json({ message: 'Entry not found or you are not allowed to edit it' });
     const before = await loadPopulated(existing._id);
 
-    const { doc, error, status } = await buildDoc(req, existing._id);
+    const { doc, error, status } = await buildDoc(req, 'update', existing);
     if (error) return res.status(status || 400).json({ message: error });
     existing.set({ ...doc, updatedBy: req.user._id });
     if (!(await saveWithDuplicateGuard(() => existing.save(), res))) return;
@@ -374,8 +414,8 @@ export function createEntryRouter(cfg) {
 
   // ---------- Soft delete ----------
   router.delete('/:id', jcOnly, async (req, res) => {
-    const existing = await findOwned(req);
-    if (!existing) return res.status(404).json({ message: 'Entry not found' });
+    const existing = await findOwned(req, 'delete');
+    if (!existing) return res.status(404).json({ message: 'Entry not found or you are not allowed to delete it' });
     const before = await loadPopulated(existing._id);
 
     existing.set({ isDeleted: true, deletedAt: new Date(), deletedBy: req.user._id });

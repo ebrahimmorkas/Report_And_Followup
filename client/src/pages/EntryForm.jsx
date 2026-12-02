@@ -3,15 +3,21 @@ import { api, toInputDate, todayInput } from '../api';
 import { useActivities, useJamaats, useJamiats } from '../hooks';
 import Alert from '../components/Alert';
 import { KINDS } from './entryKinds';
-import { CATEGORIES, groupByCategory } from '../categories';
+import { CATEGORIES, groupByCategory, isMovedActivity } from '../categories';
+import { useAuth } from '../auth/AuthContext';
+import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
 
 const emptyExtra = (withDate) => (withDate ? { name: '', date: '' } : { name: '' });
 const OTHER = '__other__';
 
 export default function EntryForm({ kind, initial, onSaved, onCancel }) {
   const cfg = KINDS[kind];
-  const jamiats = useJamiats({ activeOnly: true });
-  const activities = useActivities(cfg.activityType, { activeOnly: true });
+  const { user } = useAuth();
+  // New entry needs Create, editing needs Update (limited access may allow only some).
+  const perm = initial ? 'update' : 'create';
+  const usable = jamiatIdsFor(user, cfg.activityType, perm);
+  const jamiats = useJamiats({ activeOnly: true }).filter((j) => usable.has(String(j._id)));
+  const allActivities = useActivities(cfg.activityType, { activeOnly: true });
 
   const [jamiat, setJamiat] = useState(initial?.jamiat?._id || '');
   const [jamaat, setJamaat] = useState(initial?.jamaat?._id || '');
@@ -23,6 +29,15 @@ export default function EntryForm({ kind, initial, onSaved, onCancel }) {
   const [date, setDate] = useState(toInputDate(initial?.[cfg.dateField]));
   const [texts, setTexts] = useState(Object.fromEntries(cfg.textFields.map((f) => [f.key, initial?.[f.key] || ''])));
   const isOther = activity === OTHER;
+  // Limited access to the selected Jamiat: only the granted activities / categories.
+  const allowed = allowedInJamiat(user, cfg.activityType, perm, jamiat);
+  // Moved activities are not offered (their entries come from "Ready for Report"), except the one already
+  // on the entry being edited.
+  const keep = new Set([initial?.activity?._id, initial?.inPlaceOf?._id].filter(Boolean));
+  const activities = allActivities.filter((a) => activityAllowed(allowed, a) && (!isMovedActivity(a) || keep.has(a._id)));
+  const categoryOptions = allowed
+    ? CATEGORIES.filter((c) => allowed.categories.has(c) || activities.some((a) => a.category === c))
+    : CATEGORIES;
   const groups = groupByCategory(activities);
   const options = groups.map((g) => (
     <optgroup key={g.category} label={g.category}>
@@ -93,9 +108,13 @@ export default function EntryForm({ kind, initial, onSaved, onCancel }) {
           >
             <option value="">Select Jamiat</option>
             {jamiats.map((j) => (
-              <option key={j._id} value={j._id}>{j.name}</option>
+              <option key={j._id} value={j._id}>
+                {j.name}
+                {allowedInJamiat(user, cfg.activityType, perm, j._id) ? ' (limited access)' : ''}
+              </option>
             ))}
           </select>
+          {allowed && <p className="mt-1 text-xs text-amber-700">Limited access: only the activities given to you are listed.</p>}
         </div>
         <div>
           <label className="label">Jamaat *</label>
@@ -144,7 +163,7 @@ export default function EntryForm({ kind, initial, onSaved, onCancel }) {
             <label className="label">Category *</label>
             <select className="input" value={customCategory} onChange={(e) => setCustomCategory(e.target.value)} required>
               <option value="">Select category</option>
-              {CATEGORIES.map((c) => (
+              {categoryOptions.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>

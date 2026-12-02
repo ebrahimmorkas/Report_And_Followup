@@ -6,7 +6,9 @@ import Alert from '../components/Alert';
 import Modal from '../components/Modal';
 import EntryForm from './EntryForm';
 import { KINDS } from './entryKinds';
-import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory } from '../categories';
+import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory, isMovedActivity } from '../categories';
+import { hasAccess, jamiatIdsFor } from '../access';
+import { useLive } from '../live';
 
 const emptyFilters = { jamiat: '', jamaat: '', category: '', activity: '', from: '', to: '' };
 
@@ -34,7 +36,9 @@ function SortHeader({ label, sortKey, sort, onSort }) {
 export default function EntriesPage({ kind }) {
   const cfg = KINDS[kind];
   const { user, isAdmin } = useAuth();
-  const noAccess = !isAdmin && !(user?.jamiats?.length > 0);
+  // A JC needs a full Jamiat or an active limited grant for this module.
+  const noAccess = !isAdmin && !hasAccess(user, cfg.activityType);
+  const canCreate = !isAdmin && jamiatIdsFor(user, cfg.activityType, 'create').size > 0;
 
   const [filters, setFilters] = useState(emptyFilters);
   const [page, setPage] = useState(1);
@@ -59,10 +63,15 @@ export default function EntriesPage({ kind }) {
 
   const jamaats = useJamaats(filters.jamiat);
   const activities = useActivities(cfg.activityType);
-  const activityGroups = groupByCategory(activities.filter((a) => !filters.category || a.category === filters.category));
+  // JC Follow-up tab: moved activities live only in "Ready for Report".
+  const hideMoved = !isAdmin && kind === 'followup';
+  const activityGroups = groupByCategory(
+    activities.filter((a) => (!filters.category || a.category === filters.category) && !(hideMoved && isMovedActivity(a)))
+  );
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // `silent`: live refresh, keeps the table on screen instead of showing "Loading…".
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       setData(await api.get(`${cfg.endpoint}${qs({ ...filters, page, limit: 20, deleted: showDeleted ? 'true' : '', sortBy: sort.key, sortDir: sort.dir })}`));
@@ -76,6 +85,9 @@ export default function EntriesPage({ kind }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Someone added / edited / deleted an entry, or access / activities changed: refresh in place.
+  useLive(['entries', 'activities', 'masters', 'me'], () => load(true));
 
   const setFilter = (key) => (e) => {
     const value = e.target.value;
@@ -135,7 +147,8 @@ export default function EntriesPage({ kind }) {
         <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-2xl font-bold text-amber-600">!</div>
         <h1 className="text-lg font-semibold">No access</h1>
         <p className="mt-2 text-sm text-slate-600">
-          No Jamiat has been assigned to you yet, so you cannot view or enter {cfg.title} data. Please contact the Super Admin.
+          No Jamiat has been assigned to you for {cfg.title} (or your limited access has ended), so you cannot view or enter{' '}
+          {cfg.title} data. Please contact the Super Admin.
         </p>
         <p className="mt-2 text-xs text-slate-400">Once a Jamiat is assigned, reload this page.</p>
       </div>
@@ -168,7 +181,7 @@ export default function EntriesPage({ kind }) {
               {exporting ? 'Exporting…' : 'Export to Excel'}
             </button>
           )}
-          {!isAdmin && (
+          {canCreate && (
             <button className="btn-primary" onClick={() => setEditing('new')}>
               + Add {cfg.title}
             </button>
@@ -306,8 +319,13 @@ export default function EntriesPage({ kind }) {
                   )}
                   {!isAdmin && (
                     <td className="td whitespace-nowrap text-right">
-                      <button className="mr-3 text-indigo-600 hover:underline" onClick={() => setEditing(item)}>Edit</button>
-                      <button className="text-red-600 hover:underline" onClick={() => onDelete(item)}>Delete</button>
+                      {item.can?.update && (
+                        <button className="mr-3 text-indigo-600 hover:underline" onClick={() => setEditing(item)}>Edit</button>
+                      )}
+                      {item.can?.delete && (
+                        <button className="text-red-600 hover:underline" onClick={() => onDelete(item)}>Delete</button>
+                      )}
+                      {!item.can?.update && !item.can?.delete && <span className="text-xs text-slate-400">View only</span>}
                     </td>
                   )}
                 </tr>

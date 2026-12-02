@@ -3,7 +3,7 @@ import { createEntryRouter, readExtras } from './entryRouter.js';
 import { entryCategory } from '../models/entryActivity.js';
 import { parseDateOnly, todayString, formatDate } from '../utils/dates.js';
 
-function readPayload(body) {
+export function readPayload(body) {
   const conductedDate = parseDateOnly(body.conductedDate);
   if (!conductedDate) return { error: 'Enter the date the activity was conducted' };
   if (body.conductedDate > todayString()) return { error: 'Conducted date cannot be in the future' };
@@ -27,23 +27,26 @@ function readPayload(body) {
 
 const extrasText = (d, sep) => d.extraActivities.map((e) => `${e.name} (${formatDate(e.date)})`).join(sep);
 
+/** Readable copy of a report for the audit log. */
+export const reportSnapshot = (d) => ({
+  Jamiat: d.jamiat?.name || '',
+  Jamaat: d.jamaat?.name || '',
+  Activity: d.customActivity || d.activity?.name || '',
+  Category: entryCategory(d),
+  'New Activity': d.customActivity ? 'Yes' : 'No',
+  'In Place Of': d.inPlaceOf?.name || '',
+  'Conducted Date': formatDate(d.conductedDate),
+  Remarks: d.remarks || '',
+  'Extra Activities': extrasText(d, ', '),
+});
+
 export default createEntryRouter({
   Model: Report,
   title: 'Report',
   activityFlag: 'showInReport',
   dateField: 'conductedDate',
   readPayload,
-  snapshot: (d) => ({
-    Jamiat: d.jamiat?.name || '',
-    Jamaat: d.jamaat?.name || '',
-    Activity: d.customActivity || d.activity?.name || '',
-    Category: entryCategory(d),
-    'New Activity': d.customActivity ? 'Yes' : 'No',
-    'In Place Of': d.inPlaceOf?.name || '',
-    'Conducted Date': formatDate(d.conductedDate),
-    Remarks: d.remarks || '',
-    'Extra Activities': extrasText(d, ', '),
-  }),
+  snapshot: reportSnapshot,
   exportName: 'Report',
   columns: [
     { header: 'Jamaat', key: 'jamaat', width: 28 },

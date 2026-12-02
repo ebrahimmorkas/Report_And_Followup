@@ -1,4 +1,5 @@
 import AuditLog from '../models/AuditLog.js';
+import { notifyChange } from './realtime.js';
 
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -51,4 +52,6 @@ export async function audit(req, { action, entity, entityId = null, summary = ''
   } catch (err) {
     console.error('Audit log failed:', err.message);
   }
+  // Live update for open screens (sent even if writing the log failed: the change itself happened).
+  notifyChange(entity, entityId);
 }

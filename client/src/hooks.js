@@ -1,18 +1,23 @@
 import { useEffect, useState } from 'react';
 import { api, qs } from './api';
+import { useLive } from './live';
 
 /** Jamiats visible to the current user. */
 export function useJamiats({ activeOnly = false } = {}) {
   const [jamiats, setJamiats] = useState([]);
+  const [version, setVersion] = useState(0);
+  useLive(['masters', 'me'], () => setVersion((v) => v + 1));
   useEffect(() => {
     api.get(`/masters/jamiats${qs({ active: activeOnly ? 'true' : '' })}`).then((d) => setJamiats(d.jamiats)).catch(() => {});
-  }, [activeOnly]);
+  }, [activeOnly, version]);
   return jamiats;
 }
 
 /** Jamaats of one Jamiat (empty when no Jamiat selected). */
 export function useJamaats(jamiatId, { activeOnly = false } = {}) {
   const [jamaats, setJamaats] = useState([]);
+  const [version, setVersion] = useState(0);
+  useLive(['masters'], () => setVersion((v) => v + 1));
   useEffect(() => {
     if (!jamiatId) return setJamaats([]);
     let cancelled = false;
@@ -23,18 +28,20 @@ export function useJamaats(jamiatId, { activeOnly = false } = {}) {
     return () => {
       cancelled = true;
     };
-  }, [jamiatId, activeOnly]);
+  }, [jamiatId, activeOnly, version]);
   return jamaats;
 }
 
 /** Activities for a tab ('report' | 'followup'). */
 export function useActivities(type, { activeOnly = false } = {}) {
   const [activities, setActivities] = useState([]);
+  const [version, setVersion] = useState(0);
+  useLive(['activities'], () => setVersion((v) => v + 1));
   useEffect(() => {
     api
       .get(`/activities${qs({ type, active: activeOnly ? 'true' : '' })}`)
       .then((d) => setActivities(d.activities))
       .catch(() => {});
-  }, [type, activeOnly]);
+  }, [type, activeOnly, version]);
   return activities;
 }

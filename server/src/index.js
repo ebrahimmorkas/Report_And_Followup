@@ -15,12 +15,14 @@ import activityRoutes from './routes/activities.js';
 import masterRoutes from './routes/masters.js';
 import reportRoutes from './routes/reports.js';
 import followUpRoutes from './routes/followups.js';
+import readyForReportRoutes from './routes/readyForReport.js';
 import Report from './models/Report.js';
 import FollowUp from './models/FollowUp.js';
 import AuditLog from './models/AuditLog.js';
 import auditRoutes from './routes/audit.js';
 import { backfillEntries } from './models/entryActivity.js';
 import { startKeepAlive } from './utils/keepAlive.js';
+import { initRealtime } from './utils/realtime.js';
 import Activity from './models/Activity.js';
 
 /**
@@ -67,6 +69,7 @@ app.use('/api/activities', requireAuth, activityRoutes);
 app.use('/api/masters', requireAuth, masterRoutes);
 app.use('/api/reports', requireAuth, reportRoutes);
 app.use('/api/followups', requireAuth, followUpRoutes);
+app.use('/api/ready-for-report', requireAuth, requireRole(ROLES.JC), readyForReportRoutes);
 app.use('/api/audit', requireAuth, requireRole(ROLES.SUPER_ADMIN), auditRoutes);
 app.use('/api', (req, res) => res.status(404).json({ message: 'Not found' }));
 
@@ -92,11 +95,11 @@ const port = Number(process.env.PORT) || 5000;
 connectDB()
   .then(prepareEntries)
   .then(() =>
-    app.listen(port, () => {
+    initRealtime(app.listen(port, () => {
       console.log(`Server running on http://localhost:${port}`);
       // Stops Render's free plan from putting the server to sleep (does nothing elsewhere).
       startKeepAlive();
-    })
+    }))
   )
   .catch((err) => {
     console.error('Failed to start:', err.message);

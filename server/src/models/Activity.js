@@ -10,6 +10,10 @@ const activitySchema = new mongoose.Schema(
     showInReport: { type: Boolean, default: false },
     showInFollowUp: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
+    // Set when the Super Admin moves the activity from Follow-up to Report: Report ticked ON (was OFF), or
+    // Follow-up ticked OFF while Report stays ON. Cleared when Report is ticked OFF or Follow-up ticked ON again.
+    // Follow-ups of such activities appear only in the JC's "Ready for Report" list.
+    movedToReportAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

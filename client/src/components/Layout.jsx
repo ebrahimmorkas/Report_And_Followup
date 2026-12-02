@@ -1,6 +1,9 @@
-import { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { api } from '../api';
+import { fullJamiatIds, hasAccess } from '../access';
+import { useLive } from '../live';
 
 const linkClass = ({ isActive }) =>
   `block rounded-md px-3 py-2 text-sm font-medium ${
@@ -11,10 +14,27 @@ export default function Layout() {
   const { user, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const location = useLocation();
+  const canEnter = !isAdmin && (hasAccess(user, 'report') || hasAccess(user, 'followup'));
+  const full = new Set(fullJamiatIds(user));
+  const limited = (user.limitedAccess || []).filter((g) => g.active && g.jamiat && !full.has(String(g.jamiat._id)));
+  const [readyCount, setReadyCount] = useState(0);
+
+  useLive(['entries', 'activities', 'me'], () => canEnter && window.dispatchEvent(new Event('ready:changed')));
+
+  // JC: number of follow-ups moved to Report, refreshed on navigation, after a move and on live updates.
+  useEffect(() => {
+    if (!canEnter) return;
+    const refresh = () => api.get('/ready-for-report').then((d) => setReadyCount(d.total)).catch(() => {});
+    refresh();
+    window.addEventListener('ready:changed', refresh);
+    return () => window.removeEventListener('ready:changed', refresh);
+  }, [canEnter, location.pathname]);
 
   const links = [
     { to: '/report', label: 'Report' },
     { to: '/follow-up', label: 'Follow-up' },
+    ...(!isAdmin ? [{ to: '/ready-for-report', label: 'Ready for Report', count: readyCount }] : []),
     ...(isAdmin
       ? [
           { to: '/admin/users', label: 'Users' },
@@ -59,17 +79,25 @@ export default function Layout() {
             {links.map((l) => (
               <li key={l.to}>
                 <NavLink to={l.to} className={linkClass} onClick={() => setOpen(false)}>
-                  {l.label}
+                  <span className="flex items-center justify-between gap-2">
+                    {l.label}
+                    {l.count > 0 && <span className="rounded-full bg-amber-500 px-2 text-xs font-semibold text-white">{l.count}</span>}
+                  </span>
                 </NavLink>
               </li>
             ))}
           </ul>
-          {!isAdmin && user.jamiats?.length > 0 && (
+          {!isAdmin && (user.jamiats?.length > 0 || limited.length > 0) && (
             <div className="mt-6 hidden md:block">
               <div className="mb-1 px-3 text-xs font-semibold uppercase text-slate-400">My Jamiats</div>
               <ul className="px-3 text-sm text-slate-600">
                 {user.jamiats.map((j) => (
                   <li key={j._id}>{j.name}</li>
+                ))}
+                {limited.map((g) => (
+                  <li key={g.jamiat._id} title="Limited access: only some activities">
+                    {g.jamiat.name} <span className="text-xs text-amber-700">(limited)</span>
+                  </li>
                 ))}
               </ul>
             </div>

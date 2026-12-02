@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api } from '../api';
+import { connectLive, disconnectLive, useLive } from '../live';
 
 const AuthContext = createContext(null);
 
@@ -29,6 +30,20 @@ export function AuthProvider({ children }) {
     await api.post('/auth/logout').catch(() => {});
     setUser(null);
   }, []);
+
+  // Live updates while logged in.
+  const loggedIn = Boolean(user);
+  useEffect(() => {
+    if (!loggedIn) return;
+    connectLive();
+    return disconnectLive;
+  }, [loggedIn]);
+
+  // The Super Admin changed this user (Jamiats, limited access, deactivated, password reset):
+  // reload it; a 401 logs the user out.
+  useLive(['me'], () => {
+    api.get('/auth/me').then((d) => setUser(d.user)).catch(() => {});
+  });
 
   const isAdmin = user?.role === 'SUPER_ADMIN';
 

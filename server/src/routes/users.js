@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import User, { ROLES } from '../models/User.js';
+import User, { ROLES, ACCESS_MODULES, ACCESS_PERMS } from '../models/User.js';
 import Jamiat from '../models/Jamiat.js';
+import Activity, { CATEGORIES } from '../models/Activity.js';
+import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { normalizeMobile } from '../utils/mobile.js';
 import { isValidId } from '../utils/http.js';
-import { publicUser } from './auth.js';
+import { publicUser, loadPublicUser } from './auth.js';
 import { audit } from '../utils/audit.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook } from '../utils/bulkExcel.js';
 
@@ -17,7 +19,61 @@ async function validateJamiats(ids) {
   return count === unique.length ? unique : null;
 }
 
-const populateUser = (id) => User.findById(id).populate('jamiats', 'name isActive').lean();
+/**
+ * Validates the limited-access list sent by the form. One grant per Jamiat; a Jamiat with full access
+ * cannot also have a limited grant. Returns { grants } or { error }.
+ */
+async function validateLimited(raw, fullIds) {
+  if (raw === undefined || raw === null) return { grants: [] };
+  if (!Array.isArray(raw) || raw.length > 200) return { error: 'Invalid limited access' };
+  const full = new Set(fullIds.map(String));
+  const seen = new Set();
+  const grants = [];
+  for (const g of raw) {
+    if (!g || !isValidId(g.jamiat)) return { error: 'Invalid Jamiat in limited access' };
+    const jamiat = await Jamiat.findById(g.jamiat).select('name').lean();
+    if (!jamiat) return { error: 'Invalid Jamiat in limited access' };
+    const label = `Limited access to ${jamiat.name}`;
+    if (seen.has(String(jamiat._id))) return { error: `${label} is added twice` };
+    if (full.has(String(jamiat._id))) return { error: `${jamiat.name} already has full access; remove its limited access` };
+    seen.add(String(jamiat._id));
+
+    const activities = [...new Set(Array.isArray(g.activities) ? g.activities : [])];
+    if (!activities.every(isValidId) || (await Activity.countDocuments({ _id: { $in: activities } })) !== activities.length)
+      return { error: `${label}: invalid activity` };
+    const categories = [...new Set(Array.isArray(g.categories) ? g.categories : [])];
+    if (!categories.every((c) => CATEGORIES.includes(c))) return { error: `${label}: invalid category` };
+    if (!activities.length && !categories.length) return { error: `${label}: select at least one activity or category` };
+
+    const modules = [...new Set(Array.isArray(g.modules) ? g.modules : [])];
+    if (!modules.length || !modules.every((m) => ACCESS_MODULES.includes(m))) return { error: `${label}: select Report and/or Follow-up` };
+
+    const perms = Object.fromEntries(ACCESS_PERMS.map((p) => [p, Boolean(g.perms?.[p])]));
+    if (!ACCESS_PERMS.some((p) => perms[p])) return { error: `${label}: select at least one permission` };
+
+    let endDate = null;
+    if (g.endDate) {
+      endDate = parseDateOnly(g.endDate);
+      if (!endDate) return { error: `${label}: invalid end date` };
+    }
+    grants.push({ jamiat: jamiat._id, activities, categories, modules, perms, endDate });
+  }
+  return { grants };
+}
+
+const populateUser = loadPublicUser;
+
+const MODULE_LABEL = { report: 'Report', followup: 'Follow-up' };
+const PERM_LABEL = { create: 'Create', read: 'Read', update: 'Update', delete: 'Delete' };
+
+/** One readable line per limited grant, e.g. "ABC: lmn, Tibb (all) | Follow-up | Create, Read | until 31-12-2026". */
+const grantText = (g) =>
+  [
+    `${g.jamiat?.name}: ${[...(g.activities || []).map((a) => a.name), ...(g.categories || []).map((c) => `${c} (all)`)].join(', ')}`,
+    (g.modules || []).map((m) => MODULE_LABEL[m]).join(' + '),
+    Object.keys(PERM_LABEL).filter((p) => g.perms?.[p]).map((p) => PERM_LABEL[p]).join(', '),
+    g.endDate ? `until ${formatDate(g.endDate)}` : 'no end date',
+  ].join(' | ');
 
 /** Readable user snapshot for the audit log (never includes the password). */
 const userSnap = (u) => ({
@@ -25,12 +81,13 @@ const userSnap = (u) => ({
   Mobile: u.mobile,
   Role: u.role === ROLES.SUPER_ADMIN ? 'Super Admin' : 'JC',
   Jamiats: (u.jamiats || []).map((j) => j.name).sort().join(', '),
+  'Limited access': (u.limitedAccess || []).map(grantText).join('; '),
   Active: u.isActive ? 'Yes' : 'No',
 });
 
 /**
- * A Jamiat may belong to only one ACTIVE JC at a time (inactive JCs do not hold Jamiats).
- * Returns the other active JCs that already hold any of `jamiatIds`.
+ * Returns the other active JCs that already hold (full access) any of `jamiatIds`.
+ * Inactive JCs do not hold Jamiats.
  */
 async function findConflicts(jamiatIds, excludeUserId) {
   if (!jamiatIds.length) return [];
@@ -51,22 +108,34 @@ async function findConflicts(jamiatIds, excludeUserId) {
 }
 
 /**
- * Checks Jamiat ownership before saving an active JC.
+ * Checks newly given full-access Jamiats that another active JC already holds.
+ * The Super Admin decides per Jamiat in `req.body.resolutions` ({ [jamiatId]: 'transfer' | 'share' }):
+ * - transfer: removed from the other JC(s);
+ * - share:    both keep full access.
+ * (Limited sharing is sent by the form as a limitedAccess grant instead of a full Jamiat.)
  * - No conflicts: returns true.
- * - Conflicts and the request did not confirm (`transfer: true`): sends 409 with the list, returns false.
- * - Conflicts and confirmed: removes those Jamiats from their current JCs, returns true.
- * Report / Follow-up entries belong to the Jamiat, so they move with it automatically.
+ * - Any conflict without a decision: sends 409 with the list, returns false.
+ * Report / Follow-up entries belong to the Jamiat, so they are seen by whoever holds it.
  */
 async function checkOwnership(req, res, jamiatIds, excludeUserId, newOwnerName) {
   const conflicts = await findConflicts(jamiatIds, excludeUserId);
   if (!conflicts.length) return true;
 
-  if (req.body?.transfer !== true) {
-    const list = conflicts.map((c) => `${c.jamiatName} (assigned to ${c.userName})`).join(', ');
-    res.status(409).json({ code: 'JAMIAT_CONFLICT', message: `Already assigned: ${list}`, conflicts });
+  const resolutions = req.body?.resolutions || {};
+  const undecided = conflicts.filter((c) => !['transfer', 'share'].includes(resolutions[String(c.jamiatId)]));
+  if (undecided.length) {
+    const list = undecided.map((c) => `${c.jamiatName} (assigned to ${c.userName})`).join(', ');
+    res.status(409).json({ code: 'JAMIAT_CONFLICT', message: `Already assigned: ${list}`, conflicts: undecided });
     return false;
   }
 
+  const transfers = conflicts.filter((c) => resolutions[String(c.jamiatId)] === 'transfer');
+  if (!transfers.length) return true;
+  return transferFrom(req, transfers, newOwnerName);
+}
+
+/** Removes the Jamiats in `conflicts` from their current JCs (audited per JC). */
+async function transferFrom(req, conflicts, newOwnerName) {
   const moving = conflicts.map((c) => c.jamiatId);
   const fromUsers = [...new Set(conflicts.map((c) => String(c.userId)))];
   const befores = await Promise.all(fromUsers.map(populateUser));
@@ -87,7 +156,12 @@ async function checkOwnership(req, res, jamiatIds, excludeUserId, newOwnerName) 
 }
 
 router.get('/', async (req, res) => {
-  const users = await User.find().populate('jamiats', 'name isActive').sort({ role: -1, name: 1 }).lean();
+  const users = await User.find()
+    .populate('jamiats', 'name isActive')
+    .populate('limitedAccess.jamiat', 'name isActive')
+    .populate('limitedAccess.activities', 'name category')
+    .sort({ role: -1, name: 1 })
+    .lean();
   res.json({ users: users.map(publicUser) });
 });
 
@@ -103,9 +177,13 @@ router.post('/', async (req, res) => {
   if (!Object.values(ROLES).includes(role)) return res.status(400).json({ message: 'Invalid role' });
 
   let jamiats = [];
+  let limitedAccess = [];
   if (role === ROLES.JC) {
     jamiats = await validateJamiats(req.body?.jamiats || []);
     if (!jamiats) return res.status(400).json({ message: 'Invalid Jamiat selection' });
+    const limited = await validateLimited(req.body?.limitedAccess, jamiats);
+    if (limited.error) return res.status(400).json({ message: limited.error });
+    limitedAccess = limited.grants;
   }
 
   if (await User.exists({ mobile })) {
@@ -120,6 +198,7 @@ router.post('/', async (req, res) => {
     password: await bcrypt.hash(password, 10),
     role,
     jamiats,
+    limitedAccess,
   });
   const created = await populateUser(user._id);
   await audit(req, { action: 'CREATE', entity: 'User', entityId: user._id, summary: `Added user ${created.name}`, after: userSnap(created) });
@@ -156,6 +235,11 @@ router.put('/:id', async (req, res) => {
     user.mobile = mobile;
   }
 
+  // Only Jamiats newly given full access (or all of them when re-activating) need a transfer/share decision,
+  // so Jamiats already shared earlier do not ask again on every edit.
+  const wasActiveJc = user.role === ROLES.JC && user.isActive;
+  const heldBefore = new Set(user.jamiats.map(String));
+
   user.role = role;
   if (role === ROLES.JC) {
     if (req.body?.jamiats !== undefined) {
@@ -163,11 +247,22 @@ router.put('/:id', async (req, res) => {
       if (!jamiats) return res.status(400).json({ message: 'Invalid Jamiat selection' });
       user.jamiats = jamiats;
     }
+    if (req.body?.limitedAccess !== undefined) {
+      const limited = await validateLimited(req.body.limitedAccess, user.jamiats);
+      if (limited.error) return res.status(400).json({ message: limited.error });
+      user.limitedAccess = limited.grants;
+    } else {
+      // Full access replaces a limited grant for the same Jamiat.
+      const full = new Set(user.jamiats.map(String));
+      user.limitedAccess = user.limitedAccess.filter((g) => !full.has(String(g.jamiat)));
+    }
   } else {
     user.jamiats = [];
+    user.limitedAccess = [];
   }
 
   if (typeof isActive === 'boolean') user.isActive = isActive;
+  const toCheck = wasActiveJc ? user.jamiats.filter((id) => !heldBefore.has(String(id))) : user.jamiats;
 
   // Optional password reset by the super admin.
   if (password !== undefined && password !== '') {
@@ -180,7 +275,7 @@ router.put('/:id', async (req, res) => {
 
   // Ownership is checked last, so nothing is transferred if another validation fails.
   // Also covers re-activating a JC whose Jamiats were given to someone else meanwhile.
-  if (user.role === ROLES.JC && user.isActive && !(await checkOwnership(req, res, user.jamiats, user._id, user.name))) return;
+  if (user.role === ROLES.JC && user.isActive && !(await checkOwnership(req, res, toCheck, user._id, user.name))) return;
 
   await user.save();
   const updated = await populateUser(user._id);

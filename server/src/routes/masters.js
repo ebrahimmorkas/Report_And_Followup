@@ -5,13 +5,14 @@ import { requireRole } from '../middleware/auth.js';
 import { ROLES } from '../models/User.js';
 import { isValidId } from '../utils/http.js';
 import { audit } from '../utils/audit.js';
+import { allVisibleJamiatIds } from '../utils/access.js';
 
 const router = Router();
 const adminOnly = requireRole(ROLES.SUPER_ADMIN);
 const isAdmin = (req) => req.user.role === ROLES.SUPER_ADMIN;
 
-/** Super admin sees every Jamiat; a JC only the ones assigned to them. */
-const scopeFilter = (req) => (isAdmin(req) ? {} : { _id: { $in: req.user.jamiats } });
+/** Super admin sees every Jamiat; a JC only the ones assigned to them (full or limited access). */
+const scopeFilter = (req) => (isAdmin(req) ? {} : { _id: { $in: allVisibleJamiatIds(req.user) } });
 
 const readName = (body) => (typeof body?.name === 'string' ? body.name.trim().toUpperCase() : '');
 

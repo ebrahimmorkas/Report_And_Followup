@@ -1,25 +1,159 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, download } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
-import { useJamiats } from '../../hooks';
+import { useActivities, useJamiats } from '../../hooks';
 import Alert from '../../components/Alert';
 import Modal from '../../components/Modal';
 import PasswordInput from '../../components/PasswordInput';
 import BulkUpload from '../../components/BulkUpload';
+import { useLive } from '../../live';
+import LimitedAccessEditor, { grantFromApi, grantProblem, grantSummary, grantToApi, newGrant } from '../../components/LimitedAccessEditor';
 
 const ROLE_LABEL = { SUPER_ADMIN: 'Super Admin', JC: 'JC' };
+
+/**
+ * Step shown when picked Jamiats are already held by other JCs. Per Jamiat the Super Admin chooses:
+ * transfer (removed from the other JC), or share with full access, or share with limited access.
+ */
+function ConflictStep({ conflicts, userName, activities, busy, error, onBack, onConfirm }) {
+  // One row per Jamiat (a Jamiat can already be shared by several JCs).
+  const byJamiat = useMemo(() => {
+    const map = new Map();
+    for (const c of conflicts) {
+      if (!map.has(c.jamiatId)) map.set(c.jamiatId, { _id: c.jamiatId, name: c.jamiatName, holders: [] });
+      map.get(c.jamiatId).holders.push(c);
+    }
+    return [...map.values()];
+  }, [conflicts]);
+
+  // jamiatId -> { action: 'transfer' | 'share', share: 'full' | 'limited', grant }
+  const [choices, setChoices] = useState({});
+  const [localError, setLocalError] = useState('');
+  const setChoice = (id, patch) => setChoices((c) => ({ ...c, [id]: { ...c[id], ...patch } }));
+  const who = userName || 'this user';
+
+  const confirm = () => {
+    setLocalError('');
+    for (const j of byJamiat) {
+      const c = choices[j._id];
+      if (!c?.action) return setLocalError(`Choose Transfer or Share for ${j.name}`);
+      if (c.action === 'share' && !c.share) return setLocalError(`Choose Full or Limited access for ${j.name}`);
+      if (c.action === 'share' && c.share === 'limited') {
+        const problem = grantProblem(c.grant);
+        if (problem) return setLocalError(problem);
+      }
+    }
+    onConfirm(byJamiat.map((j) => ({ jamiat: j, ...choices[j._id] })));
+  };
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-slate-600">
+        These Jamiats are already assigned to another JC. Choose what should happen for <b>{who}</b>:
+      </p>
+      {byJamiat.map((j) => {
+        const c = choices[j._id] || {};
+        const holders = j.holders.map((h) => h.userName).join(', ');
+        return (
+          <div key={j._id} className="rounded-md border border-amber-300 bg-amber-50/60 p-4 text-sm">
+            <div className="mb-2">
+              <b>{j.name}</b> is assigned to{' '}
+              {j.holders.map((h, i) => (
+                <span key={h.userId}>
+                  {i > 0 && ', '}
+                  <b>{h.userName}</b> ({h.userMobile})
+                </span>
+              ))}
+            </div>
+            <div className="space-y-1">
+              <label className="flex items-start gap-2">
+                <input
+                  type="radio"
+                  className="mt-1"
+                  name={`a-${j._id}`}
+                  checked={c.action === 'transfer'}
+                  onChange={() => setChoice(j._id, { action: 'transfer' })}
+                />
+                <span>
+                  <b>Transfer</b> — remove {j.name} from {holders} and give it to {who}. {holders} will no longer see its
+                  entries.
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input
+                  type="radio"
+                  className="mt-1"
+                  name={`a-${j._id}`}
+                  checked={c.action === 'share'}
+                  onChange={() => setChoice(j._id, { action: 'share' })}
+                />
+                <span>
+                  <b>Share</b> — {holders} keep{j.holders.length === 1 ? 's' : ''} full access and {who} also works on {j.name}.
+                </span>
+              </label>
+            </div>
+
+            {c.action === 'share' && (
+              <div className="ml-6 mt-3 space-y-1 border-l-2 border-amber-300 pl-3">
+                <label className="flex items-start gap-2">
+                  <input
+                    type="radio"
+                    className="mt-1"
+                    name={`s-${j._id}`}
+                    checked={c.share === 'full'}
+                    onChange={() => setChoice(j._id, { share: 'full' })}
+                  />
+                  <span>
+                    <b>Full access</b> — all activities, Report and Follow-up, everything a JC can do.
+                  </span>
+                </label>
+                <label className="flex items-start gap-2">
+                  <input
+                    type="radio"
+                    className="mt-1"
+                    name={`s-${j._id}`}
+                    checked={c.share === 'limited'}
+                    onChange={() => setChoice(j._id, { share: 'limited', grant: c.grant || newGrant(j) })}
+                  />
+                  <span>
+                    <b>Limited access</b> — only chosen activities / categories, with chosen permissions.
+                  </span>
+                </label>
+                {c.share === 'limited' && c.grant && (
+                  <div className="pt-2">
+                    <LimitedAccessEditor value={c.grant} activities={activities} onChange={(grant) => setChoice(j._id, { grant })} />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <Alert>{localError || error}</Alert>
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn-secondary" onClick={onBack} disabled={busy}>
+          Back
+        </button>
+        <button type="button" className="btn-primary" onClick={confirm} disabled={busy}>
+          {busy ? 'Saving…' : 'Confirm & save'}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function UserForm({ initial, users, onSaved, onCancel }) {
   const { user: me } = useAuth();
   const allJamiats = useJamiats();
+  const activities = useActivities('', { activeOnly: true });
   const isSelf = initial?._id === me._id;
 
-  // Jamiat id -> name of the other active JC currently holding it.
+  // Jamiat id -> names of the other active JCs holding it with full access (several when shared).
   const owners = useMemo(() => {
     const map = new Map();
     users
       .filter((u) => u.role === 'JC' && u.isActive && u._id !== initial?._id)
-      .forEach((u) => u.jamiats.forEach((j) => map.set(j._id, u.name)));
+      .forEach((u) => u.jamiats.forEach((j) => map.set(j._id, [...(map.get(j._id) || []), u.name])));
     return map;
   }, [users, initial]);
   const [conflicts, setConflicts] = useState(null);
@@ -32,25 +166,62 @@ function UserForm({ initial, users, onSaved, onCancel }) {
     isActive: initial?.isActive ?? true,
   });
   const [jamiats, setJamiats] = useState(new Set((initial?.jamiats || []).map((j) => j._id)));
+  // Limited access to Jamiats held by others (created in the conflict step, edited / removed here).
+  const [limited, setLimited] = useState((initial?.limitedAccess || []).filter((g) => g.jamiat).map(grantFromApi));
+  const [editingGrant, setEditingGrant] = useState(null); // Jamiat id whose grant is open for editing
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
+  const limitedIds = new Set(limited.map((g) => g.jamiat));
 
-  const toggleJamiat = (id) =>
+  const toggleJamiat = (id) => {
+    const adding = !jamiats.has(id);
     setJamiats((s) => {
       const next = new Set(s);
-      next.has(id) ? next.delete(id) : next.add(id);
+      adding ? next.add(id) : next.delete(id);
       return next;
     });
+    // Full access replaces limited access to the same Jamiat.
+    if (adding && limitedIds.has(id)) setLimited((l) => l.filter((g) => g.jamiat !== id));
+  };
+
+  const updateGrant = (grant) => setLimited((l) => l.map((g) => (g.jamiat === grant.jamiat ? grant : g)));
+  const removeGrant = (id) => setLimited((l) => l.filter((g) => g.jamiat !== id));
 
   const visible = allJamiats.filter((j) => j.name.toLowerCase().includes(search.toLowerCase()));
 
-  const save = async (transfer) => {
+  /** Saves the user; `decisions` come from the conflict step. */
+  const save = async (decisions = []) => {
     setError('');
+    const isJc = form.role === 'JC';
+    const fullIds = new Set(jamiats);
+    let grants = limited;
+    const resolutions = {};
+    for (const d of decisions) {
+      if (d.action === 'transfer') resolutions[d.jamiat._id] = 'transfer';
+      else if (d.share === 'full') resolutions[d.jamiat._id] = 'share';
+      else {
+        // Limited sharing: not a full Jamiat but a limited grant.
+        fullIds.delete(d.jamiat._id);
+        grants = [...grants.filter((g) => g.jamiat !== d.jamiat._id), d.grant];
+      }
+    }
+    if (isJc) {
+      for (const g of grants) {
+        const problem = grantProblem(g);
+        if (problem) return setError(problem);
+      }
+    }
+
     setBusy(true);
-    const body = { ...form, jamiats: form.role === 'JC' ? [...jamiats] : [], transfer };
+    const body = {
+      ...form,
+      jamiats: isJc ? [...fullIds] : [],
+      limitedAccess: isJc ? grants.map(grantToApi) : [],
+      resolutions,
+    };
     if (initial && !body.password) delete body.password;
     try {
       const d = initial ? await api.put(`/users/${initial._id}`, body) : await api.post('/users', body);
@@ -66,36 +237,23 @@ function UserForm({ initial, users, onSaved, onCancel }) {
   const onSubmit = (e) => {
     e.preventDefault();
     setConflicts(null);
-    save(false);
+    save();
   };
 
   if (conflicts) {
     return (
-      <div className="space-y-4">
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-          <p className="mb-2 font-semibold">These Jamiats are already assigned to another JC:</p>
-          <ul className="mb-3 list-disc space-y-1 pl-5">
-            {conflicts.map((c) => (
-              <li key={`${c.jamiatId}-${c.userId}`}>
-                <b>{c.jamiatName}</b> is assigned to <b>{c.userName}</b> ({c.userMobile})
-              </li>
-            ))}
-          </ul>
-          <p>
-            Transfer them to <b>{form.name || 'this user'}</b>? They will be removed from the current JC. Report and
-            Follow-up entries already made for these Jamiats move with them and can be viewed and edited by the new JC.
-          </p>
-        </div>
-        <Alert>{error}</Alert>
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary" onClick={() => setConflicts(null)} disabled={busy}>
-            No, go back
-          </button>
-          <button type="button" className="btn-primary bg-amber-600 hover:bg-amber-700" onClick={() => save(true)} disabled={busy}>
-            {busy ? 'Transferring…' : 'Yes, transfer'}
-          </button>
-        </div>
-      </div>
+      <ConflictStep
+        conflicts={conflicts}
+        userName={form.name}
+        activities={activities}
+        busy={busy}
+        error={error}
+        onBack={() => {
+          setConflicts(null);
+          setError('');
+        }}
+        onConfirm={save}
+      />
     );
   }
 
@@ -141,7 +299,9 @@ function UserForm({ initial, users, onSaved, onCancel }) {
       {form.role === 'JC' && (
         <div>
           <div className="mb-1 flex items-center justify-between">
-            <label className="label mb-0">Jamiats <span className="font-normal text-slate-500">({jamiats.size} selected)</span></label>
+            <label className="label mb-0">
+              Jamiats (full access) <span className="font-normal text-slate-500">({jamiats.size} selected)</span>
+            </label>
             <input className="input max-w-48 py-1" placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <div className="grid max-h-56 gap-1 overflow-y-auto rounded-md border border-slate-200 p-2 sm:grid-cols-2">
@@ -153,16 +313,54 @@ function UserForm({ initial, users, onSaved, onCancel }) {
                   <span>
                     <span className={owner ? 'text-slate-500' : ''}>{j.name}</span>
                     {!j.isActive && <span className="badge ml-1 bg-slate-100 text-slate-500">inactive</span>}
-                    {owner && <span className="block text-xs text-amber-700">Assigned to {owner}</span>}
+                    {owner && <span className="block text-xs text-amber-700">Assigned to {owner.join(', ')}</span>}
+                    {limitedIds.has(j._id) && <span className="block text-xs text-indigo-600">Has limited access (see below)</span>}
                   </span>
                 </label>
               );
             })}
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            All Jamaats of the selected Jamiats are assigned automatically. A Jamiat can belong to only one active JC;
-            picking one marked “Assigned to …” will ask to transfer it.
+            All Jamaats of the selected Jamiats are assigned automatically. Picking a Jamiat marked “Assigned to …” asks
+            whether to transfer it or share it (full or limited access).
           </p>
+        </div>
+      )}
+
+      {form.role === 'JC' && limited.length > 0 && (
+        <div>
+          <label className="label">Limited access</label>
+          <ul className="space-y-2">
+            {limited.map((g) => (
+              <li key={g.jamiat} className="rounded-md border border-slate-200 p-3 text-sm">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <b>{g.jamiatName}</b>
+                    {g.active === false && <span className="badge ml-2 bg-slate-100 text-slate-500">expired</span>}
+                    <div className="text-xs text-slate-600">{grantSummary(g, activities)}</div>
+                  </div>
+                  <div className="whitespace-nowrap">
+                    <button
+                      type="button"
+                      className="mr-3 text-indigo-600 hover:underline"
+                      onClick={() => setEditingGrant(editingGrant === g.jamiat ? null : g.jamiat)}
+                    >
+                      {editingGrant === g.jamiat ? 'Done' : 'Edit'}
+                    </button>
+                    <button type="button" className="text-red-600 hover:underline" onClick={() => removeGrant(g.jamiat)}>
+                      Remove
+                    </button>
+                  </div>
+                </div>
+                {editingGrant === g.jamiat && (
+                  <div className="mt-2">
+                    <LimitedAccessEditor value={g} activities={activities} onChange={updateGrant} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-slate-500">Changes here are saved when you click Update.</p>
         </div>
       )}
 
@@ -190,10 +388,16 @@ export default function Users() {
     load();
   }, []);
 
+  useLive(['users', 'masters', 'activities'], () => load());
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase();
     return users.filter(
-      (u) => u.name.toLowerCase().includes(q) || u.mobile.includes(q) || u.jamiats.some((j) => j.name.toLowerCase().includes(q))
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.mobile.includes(q) ||
+        u.jamiats.some((j) => j.name.toLowerCase().includes(q)) ||
+        (u.limitedAccess || []).some((g) => g.jamiat?.name.toLowerCase().includes(q))
     );
   }, [users, search]);
 
@@ -243,8 +447,19 @@ export default function Users() {
                 <td className="td">
                   {u.role === 'SUPER_ADMIN' ? (
                     <span className="text-slate-400">All</span>
-                  ) : u.jamiats.length ? (
-                    u.jamiats.map((j) => j.name).join(', ')
+                  ) : u.jamiats.length || u.limitedAccess?.length ? (
+                    <>
+                      {u.jamiats.map((j) => j.name).join(', ')}
+                      {(u.limitedAccess || []).filter((g) => g.jamiat).map((g) => (
+                        <span
+                          key={g.jamiat._id}
+                          className={`badge ml-1 ${g.active ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-400 line-through'}`}
+                          title={g.active ? 'Limited access' : 'Limited access (expired)'}
+                        >
+                          {g.jamiat.name} (limited)
+                        </span>
+                      ))}
+                    </>
                   ) : (
                     <span className="badge bg-amber-100 text-amber-700">No Jamiat (no access)</span>
                   )}

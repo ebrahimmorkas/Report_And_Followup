@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, qs } from '../../api';
 import Alert from '../../components/Alert';
 import Modal from '../../components/Modal';
+import { useLive } from '../../live';
 
 /** Small modal form to add or rename a Jamiat/Jamaat. */
 function NameForm({ label, initial, onSubmit, onCancel }) {
@@ -76,6 +77,11 @@ export default function Masters() {
   useEffect(() => {
     loadJamaats();
   }, [loadJamaats]);
+
+  useLive(['masters'], () => {
+    loadJamiats();
+    loadJamaats();
+  });
 
   const toggle = async (type, item) => {
     setError('');

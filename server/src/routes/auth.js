@@ -6,6 +6,8 @@ import { normalizeMobile } from '../utils/mobile.js';
 import jwt from 'jsonwebtoken';
 import { requireAuth, setAuthCookie, clearAuthCookie, COOKIE_NAME } from '../middleware/auth.js';
 import { audit } from '../utils/audit.js';
+import { isGrantActive } from '../utils/access.js';
+import { signSocketToken } from '../utils/realtime.js';
 
 const router = Router();
 
@@ -24,9 +26,19 @@ export function publicUser(user) {
     mobile: user.mobile,
     role: user.role,
     jamiats: user.jamiats,
+    // Limited access to Jamiats held by others (populated by the caller). `active` = not past its end date.
+    limitedAccess: (user.limitedAccess || []).map((g) => ({ ...g, active: isGrantActive(g) })),
     isActive: user.isActive,
   };
 }
+
+/** Loads a user with Jamiats and limited access populated, as publicUser expects. */
+export const loadPublicUser = (id) =>
+  User.findById(id)
+    .populate('jamiats', 'name isActive')
+    .populate('limitedAccess.jamiat', 'name isActive')
+    .populate('limitedAccess.activities', 'name category')
+    .lean();
 
 router.post('/login', loginLimiter, async (req, res) => {
   const mobile = normalizeMobile(req.body?.mobile);
@@ -52,7 +64,7 @@ router.post('/login', loginLimiter, async (req, res) => {
 
   setAuthCookie(res, user);
   await audit(req, { action: 'LOGIN', entity: 'Auth', entityId: user._id, summary: `${user.name} logged in`, actor: user });
-  const populated = await User.findById(user._id).populate('jamiats', 'name isActive').lean();
+  const populated = await loadPublicUser(user._id);
   res.json({ user: publicUser(populated) });
 });
 
@@ -70,9 +82,12 @@ router.post('/logout', async (req, res) => {
 });
 
 router.get('/me', requireAuth, async (req, res) => {
-  const user = await User.findById(req.user._id).populate('jamiats', 'name isActive').lean();
+  const user = await loadPublicUser(req.user._id);
   res.json({ user: publicUser(user) });
 });
+
+// Short-lived token for the live-update socket (see utils/realtime.js).
+router.get('/socket-token', requireAuth, (req, res) => res.json({ token: signSocketToken(req.user) }));
 
 router.post('/change-password', requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};

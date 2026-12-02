@@ -60,12 +60,22 @@ router.put('/:id', adminOnly, async (req, res) => {
   try {
     const before = await Activity.findById(req.params.id).lean();
     if (!before) return res.status(404).json({ message: 'Activity not found' });
+    // Moved from Follow-up to Report when Report is ticked ON (it was OFF), or when Follow-up is ticked OFF
+    // while Report stays ON. Its follow-ups then become "Ready for Report" for the JCs.
+    // The move is undone when Report is ticked OFF, or Follow-up is ticked ON again.
+    const reportTurnedOn = !before.showInReport && data.showInReport;
+    const followUpTurnedOff = before.showInFollowUp && !data.showInFollowUp && data.showInReport;
+    const followUpTurnedOn = !before.showInFollowUp && data.showInFollowUp;
+    const undo = !data.showInReport || followUpTurnedOn;
+    const movedToReport = !undo && !before.movedToReportAt && (reportTurnedOn || followUpTurnedOff);
+    if (movedToReport) data.movedToReportAt = new Date();
+    else if (undo && before.movedToReportAt) data.movedToReportAt = null;
     const activity = await Activity.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
     await audit(req, {
       action: 'UPDATE',
       entity: 'Activity',
       entityId: activity._id,
-      summary: `Edited activity ${activity.name}`,
+      summary: `Edited activity ${activity.name}${movedToReport ? ' (moved to Report: its follow-ups are now Ready for Report)' : ''}`,
       before: snap(before),
       after: snap(activity),
     });

@@ -3,6 +3,7 @@ import { useAuth } from './auth/AuthContext';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import EntriesPage from './pages/EntriesPage';
+import ReadyForReport from './pages/ReadyForReport';
 import ChangePassword from './pages/ChangePassword';
 import Users from './pages/admin/Users';
 import Activities from './pages/admin/Activities';
@@ -33,6 +34,7 @@ export default function App() {
         <Route index element={<Navigate to="/report" replace />} />
         <Route path="report" element={<EntriesPage kind="report" key="report" />} />
         <Route path="follow-up" element={<EntriesPage kind="followup" key="followup" />} />
+        <Route path="ready-for-report" element={<ReadyForReport />} />
         <Route path="change-password" element={<ChangePassword />} />
         <Route path="admin/users" element={<RequireAuth adminOnly><Users /></RequireAuth>} />
         <Route path="admin/activities" element={<RequireAuth adminOnly><Activities /></RequireAuth>} />

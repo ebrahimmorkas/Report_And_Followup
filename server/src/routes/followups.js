@@ -29,24 +29,27 @@ function readPayload(body) {
   return { data: { plannedDate, issues: issues.value, description: description.value, extraActivities: extras } };
 }
 
+/** Readable copy of a follow-up for the audit log. */
+export const followUpSnapshot = (d) => ({
+  Jamiat: d.jamiat?.name || '',
+  Jamaat: d.jamaat?.name || '',
+  Activity: d.customActivity || d.activity?.name || '',
+  Category: entryCategory(d),
+  'New Activity': d.customActivity ? 'Yes' : 'No',
+  'In Place Of': d.inPlaceOf?.name || '',
+  'Planned Date': formatDate(d.plannedDate),
+  Description: d.description || '',
+  Issues: d.issues || '',
+  'Extra Activities': d.extraActivities.map((e) => e.name).join(', '),
+});
+
 export default createEntryRouter({
   Model: FollowUp,
   title: 'Follow-up',
   activityFlag: 'showInFollowUp',
   dateField: 'plannedDate',
   readPayload,
-  snapshot: (d) => ({
-    Jamiat: d.jamiat?.name || '',
-    Jamaat: d.jamaat?.name || '',
-    Activity: d.customActivity || d.activity?.name || '',
-    Category: entryCategory(d),
-    'New Activity': d.customActivity ? 'Yes' : 'No',
-    'In Place Of': d.inPlaceOf?.name || '',
-    'Planned Date': formatDate(d.plannedDate),
-    Description: d.description || '',
-    Issues: d.issues || '',
-    'Extra Activities': d.extraActivities.map((e) => e.name).join(', '),
-  }),
+  snapshot: followUpSnapshot,
   exportName: 'Follow_Up',
   columns: [
     { header: 'Jamaat', key: 'jamaat', width: 28 },

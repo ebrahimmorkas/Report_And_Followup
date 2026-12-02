@@ -12,6 +12,12 @@ export const CATEGORY_STYLE = {
 export const entryCategory = (item) =>
   item.customActivity ? item.customCategory || item.inPlaceOf?.category || '' : item.activity?.category || '';
 
+/**
+ * Activity moved from Follow-up to Report by the Super Admin: on the JC portal its entries are made
+ * only through "Ready for Report".
+ */
+export const isMovedActivity = (a) => Boolean(a?.movedToReportAt && a?.showInReport);
+
 /** Groups activities by category for <optgroup>s (uncategorised last). */
 export function groupByCategory(activities) {
   const groups = CATEGORIES.map((c) => ({ category: c, items: activities.filter((a) => a.category === c) }));
