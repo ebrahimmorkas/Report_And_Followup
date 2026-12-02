@@ -142,6 +142,62 @@ function ConflictStep({ conflicts, userName, activities, busy, error, onBack, on
   );
 }
 
+/**
+ * Popup shown when a Jamiat nobody holds is ticked: give the JC full access, or limited access
+ * (chosen activities / categories, modules, permissions, optional end date).
+ */
+function AccessChoice({ jamiat, grant: existing, userName, activities, onCancel, onConfirm }) {
+  const [share, setShare] = useState(existing ? 'limited' : '');
+  const [grant, setGrant] = useState(existing || newGrant(jamiat));
+  const [error, setError] = useState('');
+  const who = userName || 'this user';
+
+  const confirm = () => {
+    if (!share) return setError('Choose Full or Limited access');
+    if (share === 'limited') {
+      const problem = grantProblem(grant);
+      if (problem) return setError(problem);
+    }
+    onConfirm(share, grant);
+  };
+
+  return (
+    <Modal title={`Access to ${jamiat.name}`} onClose={onCancel} wide>
+      <div className="space-y-3 text-sm">
+        <p className="text-slate-600">
+          What should <b>{who}</b> be able to do in <b>{jamiat.name}</b>?
+        </p>
+        <label className="flex items-start gap-2">
+          <input type="radio" className="mt-1" name="access" checked={share === 'full'} onChange={() => setShare('full')} />
+          <span>
+            <b>Full access</b> — all activities, Report and Follow-up, everything a JC can do.
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input type="radio" className="mt-1" name="access" checked={share === 'limited'} onChange={() => setShare('limited')} />
+          <span>
+            <b>Limited access</b> — only chosen activities / categories, with chosen permissions.
+          </span>
+        </label>
+        {share === 'limited' && (
+          <div className="ml-6 border-l-2 border-indigo-200 pl-3 pt-1">
+            <LimitedAccessEditor value={grant} activities={activities} onChange={setGrant} />
+          </div>
+        )}
+        <Alert>{error}</Alert>
+        <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+          <button type="button" className="btn-secondary" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="btn-primary" onClick={confirm}>
+            OK
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function UserForm({ initial, users, onSaved, onCancel }) {
   const { user: me } = useAuth();
   const allJamiats = useJamiats();
@@ -166,9 +222,10 @@ function UserForm({ initial, users, onSaved, onCancel }) {
     isActive: initial?.isActive ?? true,
   });
   const [jamiats, setJamiats] = useState(new Set((initial?.jamiats || []).map((j) => j._id)));
-  // Limited access to Jamiats held by others (created in the conflict step, edited / removed here).
+  // Limited access (created in the access popup or the conflict step, edited / removed here).
   const [limited, setLimited] = useState((initial?.limitedAccess || []).filter((g) => g.jamiat).map(grantFromApi));
   const [editingGrant, setEditingGrant] = useState(null); // Jamiat id whose grant is open for editing
+  const [picking, setPicking] = useState(null); // { jamiat, grant } while the Full / Limited popup is open
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -178,6 +235,13 @@ function UserForm({ initial, users, onSaved, onCancel }) {
 
   const toggleJamiat = (id) => {
     const adding = !jamiats.has(id);
+    // A Jamiat nobody else holds: ask Full or Limited now. (Jamiats held by others are asked
+    // Transfer / Share on save.)
+    if (adding && !owners.has(id)) {
+      const jamiat = allJamiats.find((j) => j._id === id);
+      setPicking({ jamiat, grant: limited.find((g) => g.jamiat === id) || null });
+      return;
+    }
     setJamiats((s) => {
       const next = new Set(s);
       adding ? next.add(id) : next.delete(id);
@@ -185,6 +249,17 @@ function UserForm({ initial, users, onSaved, onCancel }) {
     });
     // Full access replaces limited access to the same Jamiat.
     if (adding && limitedIds.has(id)) setLimited((l) => l.filter((g) => g.jamiat !== id));
+  };
+
+  const confirmPick = (share, grant) => {
+    const id = picking.jamiat._id;
+    if (share === 'full') {
+      setJamiats((s) => new Set(s).add(id));
+      setLimited((l) => l.filter((g) => g.jamiat !== id));
+    } else {
+      setLimited((l) => (l.some((g) => g.jamiat === id) ? l.map((g) => (g.jamiat === id ? grant : g)) : [...l, grant]));
+    }
+    setPicking(null);
   };
 
   const updateGrant = (grant) => setLimited((l) => l.map((g) => (g.jamiat === grant.jamiat ? grant : g)));
@@ -259,6 +334,16 @@ function UserForm({ initial, users, onSaved, onCancel }) {
 
   return (
     <form onSubmit={onSubmit} className="space-y-4">
+      {picking && (
+        <AccessChoice
+          jamiat={picking.jamiat}
+          grant={picking.grant}
+          userName={form.name}
+          activities={activities}
+          onCancel={() => setPicking(null)}
+          onConfirm={confirmPick}
+        />
+      )}
       <Alert>{error}</Alert>
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
@@ -321,8 +406,8 @@ function UserForm({ initial, users, onSaved, onCancel }) {
             })}
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            All Jamaats of the selected Jamiats are assigned automatically. Picking a Jamiat marked “Assigned to …” asks
-            whether to transfer it or share it (full or limited access).
+            All Jamaats of the selected Jamiats are assigned automatically. Ticking a Jamiat asks for full or limited
+            access; one marked “Assigned to …” asks on save whether to transfer it or share it.
           </p>
         </div>
       )}

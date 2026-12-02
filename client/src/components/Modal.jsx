@@ -1,8 +1,17 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+
+// Open modals, innermost last: Escape closes only the top one (a popup can open over a form).
+const stack = [];
 
 export default function Modal({ title, onClose, children, wide }) {
+  const id = useRef({});
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const me = id.current;
+    stack.push(me);
+    return () => stack.splice(stack.indexOf(me), 1);
+  }, []);
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && stack[stack.length - 1] === id.current && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
