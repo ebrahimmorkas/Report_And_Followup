@@ -10,6 +10,12 @@ import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory, isMovedActi
 import { hasAccess, jamiatIdsFor } from '../access';
 import { useLive } from '../live';
 
+const EXPORT_LAYOUTS = [
+  { value: 'all', label: 'All Jamiats and Jamaats, separate sheets', hint: 'One sheet per Jamiat, every Jamaat listed (also those without data).' },
+  { value: 'filled-sheets', label: 'Only Jamaats with data, separate sheets', hint: 'One sheet per Jamiat that has data, listing only Jamaats that have data.' },
+  { value: 'filled-single', label: 'Only Jamaats with data, single sheet', hint: 'All data in one sheet with a Jamiat column, grouped Jamiat-wise.' },
+];
+
 const emptyFilters = { jamiat: '', jamaat: '', category: '', activity: '', from: '', to: '' };
 
 function SortHeader({ label, sortKey, sort, onSort }) {
@@ -47,6 +53,8 @@ export default function EntriesPage({ kind }) {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null); // null | 'new' | item
   const [exporting, setExporting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportLayout, setExportLayout] = useState('all');
   const [showDeleted, setShowDeleted] = useState(false); // Super Admin: view soft-deleted entries
   const [sort, setSort] = useState({ key: '', dir: 'asc' });
 
@@ -126,8 +134,9 @@ export default function EntriesPage({ kind }) {
 
   const onExport = async () => {
     setExporting(true);
+    setExportOpen(false);
     try {
-      await download(`${cfg.endpoint}/export${qs(filters)}`, cfg.exportName);
+      await download(`${cfg.endpoint}/export${qs({ ...filters, layout: exportLayout })}`, cfg.exportName);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -177,7 +186,7 @@ export default function EntriesPage({ kind }) {
             </label>
           )}
           {isAdmin && !showDeleted && (
-            <button className="btn-secondary" onClick={onExport} disabled={exporting}>
+            <button className="btn-secondary" onClick={() => setExportOpen(true)} disabled={exporting}>
               {exporting ? 'Exporting…' : 'Export to Excel'}
             </button>
           )}
@@ -343,6 +352,36 @@ export default function EntriesPage({ kind }) {
         </div>
       </div>
 
+      {exportOpen && (
+        <Modal title="Export to Excel" onClose={() => setExportOpen(false)}>
+          <div className="space-y-3 text-sm">
+            <p className="text-slate-600">How should the data be arranged? The current filters apply.</p>
+            {EXPORT_LAYOUTS.map((o) => (
+              <label key={o.value} className="flex items-start gap-2">
+                <input
+                  type="radio"
+                  className="mt-1"
+                  name="export-layout"
+                  checked={exportLayout === o.value}
+                  onChange={() => setExportLayout(o.value)}
+                />
+                <span>
+                  <b>{o.label}</b>
+                  <span className="block text-xs text-slate-500">{o.hint}</span>
+                </span>
+              </label>
+            ))}
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+              <button type="button" className="btn-secondary" onClick={() => setExportOpen(false)}>
+                Cancel
+              </button>
+              <button type="button" className="btn-primary" onClick={onExport}>
+                Download
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {editing && (
         <Modal title={`${editing === 'new' ? 'Add' : 'Edit'} ${cfg.title}`} onClose={() => setEditing(null)} wide>
           <EntryForm kind={kind} initial={editing === 'new' ? null : editing} onSaved={onSaved} onCancel={() => setEditing(null)} />
