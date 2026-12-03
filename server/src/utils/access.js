@@ -105,6 +105,15 @@ export function canInJamiat(access, perm, jamiatId) {
   return access.fullSet.has(id) || access.grants.some((g) => g.jamiat === id && g.perms[perm]);
 }
 
+/** Can the user read entries of this listed activity ({ _id, category }) in this Jamiat? */
+export function canReadActivityIn(access, jamiatId, activity) {
+  const id = str(jamiatId);
+  if (access.fullSet.has(id)) return true;
+  return access.grants.some(
+    (g) => g.jamiat === id && g.perms.read && (g.activities.includes(str(activity._id)) || g.categories.includes(activity.category))
+  );
+}
+
 /** Every Jamiat a JC can see in any module (full + active limited grants). */
 export function allVisibleJamiatIds(user) {
   const today = todayString();

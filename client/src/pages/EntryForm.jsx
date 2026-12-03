@@ -10,7 +10,8 @@ import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
 const emptyExtra = (withDate) => (withDate ? { name: '', date: '' } : { name: '' });
 const OTHER = '__other__';
 
-export default function EntryForm({ kind, initial, onSaved, onCancel }) {
+// prefill (new entry only): { jamiat, jamaat, activity } ids, e.g. from the "Not filled" list.
+export default function EntryForm({ kind, initial, prefill, onSaved, onCancel }) {
   const cfg = KINDS[kind];
   const { user } = useAuth();
   // New entry needs Create, editing needs Update (limited access may allow only some).
@@ -19,10 +20,10 @@ export default function EntryForm({ kind, initial, onSaved, onCancel }) {
   const jamiats = useJamiats({ activeOnly: true }).filter((j) => usable.has(String(j._id)));
   const allActivities = useActivities(cfg.activityType, { activeOnly: true });
 
-  const [jamiat, setJamiat] = useState(initial?.jamiat?._id || '');
-  const [jamaat, setJamaat] = useState(initial?.jamaat?._id || '');
+  const [jamiat, setJamiat] = useState(initial?.jamiat?._id || prefill?.jamiat || '');
+  const [jamaat, setJamaat] = useState(initial?.jamaat?._id || prefill?.jamaat || '');
   // activity = listed activity id, or OTHER for a new activity not in the system.
-  const [activity, setActivity] = useState(initial?.customActivity ? OTHER : initial?.activity?._id || '');
+  const [activity, setActivity] = useState(initial?.customActivity ? OTHER : initial?.activity?._id || prefill?.activity || '');
   const [customActivity, setCustomActivity] = useState(initial?.customActivity || '');
   const [inPlaceOf, setInPlaceOf] = useState(initial?.inPlaceOf?._id || '');
   const [customCategory, setCustomCategory] = useState(initial?.customCategory || initial?.inPlaceOf?.category || '');

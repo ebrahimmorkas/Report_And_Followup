@@ -7,7 +7,7 @@ import Modal from '../components/Modal';
 import EntryForm from './EntryForm';
 import { KINDS } from './entryKinds';
 import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory, isMovedActivity } from '../categories';
-import { hasAccess, jamiatIdsFor } from '../access';
+import { activityAllowed, allowedInJamiat, hasAccess, jamiatIdsFor } from '../access';
 import { useLive } from '../live';
 
 const EXPORT_LAYOUTS = [
@@ -39,6 +39,58 @@ function SortHeader({ label, sortKey, sort, onSort }) {
   );
 }
 
+/** Jamaats with no entry for the selected activity (the "Not filled" view). */
+function NotFilledTable({ data, loading, needActivity, filters, canAdd, onAdd, title }) {
+  const anyAdd = data.items.some((j) => canAdd(j.jamiat._id));
+  const colCount = anyAdd ? 3 : 2;
+  const range = [filters.from && `from ${fmtDate(filters.from)}`, filters.to && `to ${fmtDate(filters.to)}`].filter(Boolean).join(' ');
+  return (
+    <div className="card overflow-x-auto">
+      {!needActivity && data.activity && (
+        <div className="border-b border-slate-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+          Jamaats with no {title} entry for <b>{data.activity.name}</b>
+          {range && <> dated {range}</>}
+        </div>
+      )}
+      <table className="min-w-full divide-y divide-slate-200">
+        <thead className="bg-slate-50">
+          <tr>
+            <th className="th">Jamiat</th>
+            <th className="th">Jamaat</th>
+            {anyAdd && <th className="th text-right">Actions</th>}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {needActivity && (
+            <tr><td className="td py-8 text-center text-slate-500" colSpan={colCount}>Select an activity above to see which Jamaats have not filled it.</td></tr>
+          )}
+          {!needActivity && loading && (
+            <tr><td className="td py-8 text-center text-slate-400" colSpan={colCount}>Loading…</td></tr>
+          )}
+          {!needActivity && !loading && data.items.length === 0 && (
+            <tr><td className="td py-8 text-center text-emerald-600" colSpan={colCount}>Every Jamaat has filled this activity</td></tr>
+          )}
+          {!needActivity &&
+            !loading &&
+            data.items.map((j) => (
+              <tr key={j._id} className="hover:bg-slate-50">
+                <td className="td">{j.jamiat?.name}</td>
+                <td className="td font-medium">{j.name}</td>
+                {anyAdd && (
+                  <td className="td whitespace-nowrap text-right">
+                    {canAdd(j.jamiat._id) && (
+                      <button className="text-indigo-600 hover:underline" onClick={() => onAdd(j)}>+ Add</button>
+                    )}
+                  </td>
+                )}
+              </tr>
+            ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function EntriesPage({ kind }) {
   const cfg = KINDS[kind];
   const { user, isAdmin } = useAuth();
@@ -57,6 +109,10 @@ export default function EntriesPage({ kind }) {
   const [exportLayout, setExportLayout] = useState('all');
   const [showDeleted, setShowDeleted] = useState(false); // Super Admin: view soft-deleted entries
   const [sort, setSort] = useState({ key: '', dir: 'asc' });
+  // 'filled': entries (default). 'notFilled': Jamaats with no entry for the selected activity.
+  const [view, setView] = useState('filled');
+  const notFilled = view === 'notFilled';
+  const needActivity = notFilled && !filters.activity;
 
   const hasActions = !isAdmin || showDeleted;
   const colCount = 6 + cfg.textFields.length + (hasActions ? 1 : 0);
@@ -79,16 +135,26 @@ export default function EntriesPage({ kind }) {
 
   // `silent`: live refresh, keeps the table on screen instead of showing "Loading…".
   const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
     setError('');
+    if (view === 'notFilled' && !filters.activity) {
+      setData({ items: [], total: 0, pages: 1 });
+      setLoading(false);
+      return;
+    }
+    if (!silent) setLoading(true);
     try {
-      setData(await api.get(`${cfg.endpoint}${qs({ ...filters, page, limit: 20, deleted: showDeleted ? 'true' : '', sortBy: sort.key, sortDir: sort.dir })}`));
+      if (view === 'notFilled') {
+        const { jamiat, jamaat, activity, from, to } = filters;
+        setData(await api.get(`${cfg.endpoint}/not-filled${qs({ jamiat, jamaat, activity, from, to, page, limit: 20 })}`));
+      } else {
+        setData(await api.get(`${cfg.endpoint}${qs({ ...filters, page, limit: 20, deleted: showDeleted ? 'true' : '', sortBy: sort.key, sortDir: sort.dir })}`));
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [cfg.endpoint, filters, page, showDeleted, sort]);
+  }, [cfg.endpoint, filters, page, showDeleted, sort, view]);
 
   useEffect(() => {
     load();
@@ -132,6 +198,26 @@ export default function EntriesPage({ kind }) {
     }
   };
 
+  const switchView = (next) => {
+    if (next === view) return;
+    setData({ items: [], total: 0, pages: 1 });
+    setView(next);
+    setPage(1);
+    setShowDeleted(false);
+  };
+
+  const onExportNotFilled = async () => {
+    setExporting(true);
+    try {
+      const { jamiat, jamaat, activity, from, to } = filters;
+      await download(`${cfg.endpoint}/not-filled/export${qs({ jamiat, jamaat, activity, from, to })}`, 'Not_filled.xlsx');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const onExport = async () => {
     setExporting(true);
     setExportOpen(false);
@@ -172,7 +258,23 @@ export default function EntriesPage({ kind }) {
           <p className="text-sm text-slate-500">{cfg.subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {isAdmin && (
+          <div className="inline-flex overflow-hidden rounded-md border border-slate-300 bg-white text-sm" role="group" aria-label="Show">
+            {[
+              ['filled', 'Filled'],
+              ['notFilled', 'Not filled'],
+            ].map(([v, label]) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={view === v}
+                onClick={() => switchView(v)}
+                className={`px-3 py-2 ${view === v ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {isAdmin && !notFilled && (
             <label className="flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
               <input
                 type="checkbox"
@@ -185,7 +287,12 @@ export default function EntriesPage({ kind }) {
               Show deleted entries
             </label>
           )}
-          {isAdmin && !showDeleted && (
+          {isAdmin && notFilled && (
+            <button className="btn-secondary" onClick={onExportNotFilled} disabled={exporting || needActivity}>
+              {exporting ? 'Exporting…' : 'Export to Excel'}
+            </button>
+          )}
+          {isAdmin && !showDeleted && !notFilled && (
             <button className="btn-secondary" onClick={() => setExportOpen(true)} disabled={exporting}>
               {exporting ? 'Exporting…' : 'Export to Excel'}
             </button>
@@ -217,8 +324,12 @@ export default function EntriesPage({ kind }) {
             <option key={c} value={c}>{c}</option>
           ))}
         </select>
-        <select className="input" value={filters.activity} onChange={setFilter('activity')}>
-          <option value="">All Activities</option>
+        <select
+          className={`input ${needActivity ? 'border-amber-400 ring-1 ring-amber-300' : ''}`}
+          value={filters.activity}
+          onChange={setFilter('activity')}
+        >
+          <option value="">{notFilled ? 'Select an activity' : 'All Activities'}</option>
           {activityGroups.map((g) => (
             <optgroup key={g.category} label={g.category}>
               {g.items.map((a) => (
@@ -243,6 +354,28 @@ export default function EntriesPage({ kind }) {
 
       <Alert>{error}</Alert>
 
+      {notFilled ? (
+        <NotFilledTable
+          data={data}
+          loading={loading}
+          needActivity={needActivity}
+          filters={filters}
+          canAdd={(jamiatId) => {
+            // JC only, and only where they may add this activity (moved activities come from "Ready for Report").
+            const act = activities.find((a) => a._id === filters.activity);
+            return (
+              !isAdmin &&
+              Boolean(act) &&
+              act.isActive !== false &&
+              !isMovedActivity(act) &&
+              jamiatIdsFor(user, cfg.activityType, 'create').has(String(jamiatId)) &&
+              activityAllowed(allowedInJamiat(user, cfg.activityType, 'create', jamiatId), act)
+            );
+          }}
+          onAdd={(j) => setEditing({ prefill: { jamiat: j.jamiat._id, jamaat: j._id, activity: filters.activity } })}
+          title={cfg.title}
+        />
+      ) : (
       <div className="card overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-200">
           <thead className="bg-slate-50">
@@ -342,9 +475,16 @@ export default function EntriesPage({ kind }) {
           </tbody>
         </table>
       </div>
+      )}
 
       <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
-        <span>{data.total} entr{data.total === 1 ? 'y' : 'ies'}</span>
+        <span>
+          {notFilled
+            ? needActivity
+              ? ''
+              : `${data.total} of ${data.jamaats ?? 0} Jamaat${data.jamaats === 1 ? '' : 's'} not filled`
+            : `${data.total} entr${data.total === 1 ? 'y' : 'ies'}`}
+        </span>
         <div className="flex items-center gap-2">
           <button className="btn-secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Prev</button>
           <span>Page {data.page || page} of {data.pages}</span>
@@ -383,8 +523,14 @@ export default function EntriesPage({ kind }) {
         </Modal>
       )}
       {editing && (
-        <Modal title={`${editing === 'new' ? 'Add' : 'Edit'} ${cfg.title}`} onClose={() => setEditing(null)} wide>
-          <EntryForm kind={kind} initial={editing === 'new' ? null : editing} onSaved={onSaved} onCancel={() => setEditing(null)} />
+        <Modal title={`${editing === 'new' || editing.prefill ? 'Add' : 'Edit'} ${cfg.title}`} onClose={() => setEditing(null)} wide>
+          <EntryForm
+            kind={kind}
+            initial={editing === 'new' || editing.prefill ? null : editing}
+            prefill={editing.prefill}
+            onSaved={onSaved}
+            onCancel={() => setEditing(null)}
+          />
         </Modal>
       )}
     </div>

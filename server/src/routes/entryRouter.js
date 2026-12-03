@@ -10,7 +10,7 @@ import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
 import { audit } from '../utils/audit.js';
 import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
-import { can, canInJamiat, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
+import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
 
 const POPULATE = [
   { path: 'jamiat', select: 'name' },
@@ -217,6 +217,99 @@ export function createEntryRouter(cfg) {
   }
 
   const describe = (d) => `${activityLabel(d)} in ${d.jamaat?.name} (${d.jamiat?.name})`;
+
+  /**
+   * "Not filled": active Jamaats (of active Jamiats the user can read this activity in) that have no live
+   * entry for the activity. An entry of a new activity done "in place of" it counts as filled. With From / To
+   * dates, only entries dated in that range count. Returns { error } or { activity, items, total }.
+   */
+  async function notFilled(req) {
+    const { activity, jamiat, jamaat, from, to } = req.query;
+    if (!activity) return { error: 'Select an activity to see which Jamaats have not filled it' };
+    for (const val of [activity, jamiat, jamaat]) {
+      if (val && !isValidId(val)) return { error: 'Invalid filters' };
+    }
+    const act = await Activity.findOne({ _id: activity, [cfg.activityFlag]: true }).lean();
+    if (!act) return { error: 'Activity not found' };
+    const isJC = req.user.role !== ROLES.SUPER_ADMIN;
+    if (isJC && module === 'followup' && (await movedActivityIds()).some((id) => String(id) === String(act._id))) {
+      return { error: 'This activity has been moved to Report. Its follow-ups are in "Ready for Report".' };
+    }
+
+    const fromDate = from ? parseDateOnly(from) : null;
+    const toDate = to ? parseDateOnly(to) : null;
+    if ((from && !fromDate) || (to && !toDate)) return { error: 'Invalid dates' };
+
+    let jamiats = await Jamiat.find(jamiat ? { _id: jamiat, isActive: true } : { isActive: true }).lean();
+    if (isJC) {
+      const access = await accessOf(req);
+      jamiats = jamiats.filter((j) => canReadActivityIn(access, j._id, act));
+    }
+    const jamiatName = new Map(jamiats.map((j) => [String(j._id), j.name]));
+    const jamaatFilter = { isActive: true, jamiat: { $in: jamiats.map((j) => j._id) } };
+    if (jamaat) jamaatFilter._id = jamaat;
+    const jamaats = await Jamaat.find(jamaatFilter).lean();
+
+    const entryFilter = { ...NOT_DELETED, jamaat: { $in: jamaats.map((j) => j._id) }, $or: [{ activity: act._id }, { inPlaceOf: act._id }] };
+    if (fromDate || toDate) {
+      entryFilter[cfg.dateField] = {};
+      if (fromDate) entryFilter[cfg.dateField].$gte = fromDate;
+      if (toDate) entryFilter[cfg.dateField].$lte = toDate;
+    }
+    const filled = new Set((await cfg.Model.distinct('jamaat', entryFilter)).map(String));
+
+    const cmp = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' });
+    const items = jamaats
+      .filter((j) => !filled.has(String(j._id)))
+      .map((j) => ({ _id: j._id, name: j.name, jamiat: { _id: j.jamiat, name: jamiatName.get(String(j.jamiat)) } }))
+      .sort((a, b) => cmp(a.jamiat.name, b.jamiat.name) || cmp(a.name, b.name));
+    return { activity: { _id: act._id, name: act.name, category: act.category }, items, total: jamaats.length };
+  }
+
+  // ---------- Not filled (Jamaats without an entry for one activity) ----------
+  router.get('/not-filled', async (req, res) => {
+    const { error, activity, items, total } = await notFilled(req);
+    if (error) return res.status(400).json({ message: error });
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    res.json({
+      activity,
+      items: items.slice((page - 1) * limit, page * limit),
+      total: items.length,
+      jamaats: total, // Jamaats checked (filled + not filled)
+      page,
+      limit,
+      pages: Math.max(Math.ceil(items.length / limit), 1),
+    });
+  });
+
+  router.get('/not-filled/export', adminOnly, async (req, res) => {
+    const { error, activity, items, total } = await notFilled(req);
+    if (error) return res.status(400).json({ message: error });
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Not filled');
+    const range = [req.query.from && `from ${formatDate(parseDateOnly(req.query.from))}`, req.query.to && `to ${formatDate(parseDateOnly(req.query.to))}`]
+      .filter(Boolean)
+      .join(' ');
+    ws.addRow([`${cfg.title}: ${activity.name} (${activity.category}) not filled${range ? ` ${range}` : ''}`]).font = { bold: true, size: 12 };
+    ws.addRow([`${items.length} of ${total} Jamaats have not filled it`]);
+    ws.addRow([]);
+    const header = ws.addRow(['Jamiat', 'Jamaat']);
+    header.font = { bold: true };
+    items.forEach((j) => ws.addRow([j.jamiat.name, j.name]));
+    ws.getColumn(1).width = 28;
+    ws.getColumn(2).width = 36;
+    ws.views = [{ state: 'frozen', ySplit: 4 }];
+    ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(ws.rowCount, 4), column: 2 } };
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    const safe = activity.name.replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${cfg.exportName.replace('.xlsx', '')}_Not_filled_${safe}_${stamp}.xlsx"`);
+    await wb.xlsx.write(res);
+    res.end();
+  });
 
   // ---------- List ----------
   // ?deleted=true (Super Admin only) lists soft-deleted entries instead.

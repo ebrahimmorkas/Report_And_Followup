@@ -293,18 +293,8 @@ async function buildFilter(req) {
 
 const yesNoField = (v) => (YES_NO.includes(v ?? '') ? v ?? '' : null);
 
-/** The live case of this Jamaat, other than `excludeId` (one case per Jamaat). */
-const findDuplicate = (jamaatId, excludeId) =>
-  HifzCase.findOne({ jamaat: jamaatId, isDeleted: false, ...(excludeId ? { _id: { $ne: excludeId } } : {}) })
-    .populate(POPULATE)
-    .lean();
-
-const duplicateMessage = (dup) =>
-  `A Hifz Us Sehhat case for ${dup.jamaat?.name} already exists (entered by ${dup.createdBy?.name || 'unknown'} on ` +
-  `${formatDate(dup.createdAt)}). Edit that case instead of adding a new one.`;
-
 /** Validates the form; returns { doc } or { error, status }. */
-async function buildDoc(req, excludeId = null) {
+async function buildDoc(req) {
   const body = req.body || {};
   if (!isValidId(body.jamaat)) return { error: 'Select a Jamaat' };
   if (!(await allowedJamaatIds(req)).some((id) => String(id) === body.jamaat))
@@ -321,9 +311,6 @@ async function buildDoc(req, excludeId = null) {
   const description = typeof body.description === 'string' ? body.description.trim() : '';
   if (caseNumber.length > 100) return { error: 'Case number is too long (max 100 characters)' };
   if (description.length > 5000) return { error: 'Description is too long (max 5000 characters)' };
-
-  const dup = await findDuplicate(jamaat._id, excludeId);
-  if (dup) return { status: 409, error: duplicateMessage(dup) };
 
   const raised = caseRaised === 'Yes';
   return {
@@ -476,7 +463,7 @@ router.put('/cases/:id', jcOnly, async (req, res) => {
   const existing = await findOwned(req);
   if (!existing) return res.status(404).json({ message: 'Case not found or you are not allowed to edit it' });
   const before = await loadPopulated(existing._id);
-  const { doc, error, status } = await buildDoc(req, existing._id);
+  const { doc, error, status } = await buildDoc(req);
   if (error) return res.status(status || 400).json({ message: error });
   existing.set({ ...doc, updatedBy: req.user._id });
   await existing.save();
@@ -506,8 +493,6 @@ router.post('/cases/:id/restore', adminOnly, async (req, res) => {
   if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Case not found' });
   const existing = await HifzCase.findOne({ _id: req.params.id, isDeleted: true });
   if (!existing) return res.status(404).json({ message: 'Deleted case not found' });
-  const dup = await findDuplicate(existing.jamaat, existing._id);
-  if (dup) return res.status(409).json({ message: `Cannot restore: ${duplicateMessage(dup).replace(' Edit that case instead of adding a new one.', '')}` });
   existing.set({ isDeleted: false, deletedAt: null, deletedBy: null, updatedBy: req.user._id });
   await existing.save();
   const item = await loadPopulated(existing._id);
