@@ -7,6 +7,7 @@ import Modal from '../../components/Modal';
 import PasswordInput from '../../components/PasswordInput';
 import BulkUpload from '../../components/BulkUpload';
 import { useLive } from '../../live';
+import HifzAccessEditor, { hifzFromUser, hifzToApi } from '../../components/HifzAccessEditor';
 import LimitedAccessEditor, { grantFromApi, grantProblem, grantSummary, grantToApi, newGrant } from '../../components/LimitedAccessEditor';
 
 const ROLE_LABEL = { SUPER_ADMIN: 'Super Admin', JC: 'JC' };
@@ -229,18 +230,8 @@ function UserForm({ initial, users, onSaved, onCancel }) {
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  // Extra Hifz Us Sehhat access: Jamiats on the Hifz list this JC may work on without full access.
-  const [hifz, setHifz] = useState(new Set((initial?.hifzJamiats || []).map((j) => j._id)));
-  const [hifzList, setHifzList] = useState([]);
-  useEffect(() => {
-    api.get('/hifz/list').then((d) => setHifzList(d.jamiats)).catch(() => {});
-  }, []);
-  const toggleHifz = (id) =>
-    setHifz((s) => {
-      const next = new Set(s);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
+  // Extra Hifz Us Sehhat access (whole Jamiats or particular Jamaats).
+  const [hifz, setHifz] = useState(() => hifzFromUser(initial));
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const limitedIds = new Set(limited.map((g) => g.jamiat));
@@ -302,12 +293,15 @@ function UserForm({ initial, users, onSaved, onCancel }) {
       }
     }
 
+    const hifzFields = hifzToApi(hifz, fullIds, Object.fromEntries(allJamiats.map((j) => [j._id, j.name])));
+    if (isJc && hifzFields.error) return setError(hifzFields.error);
+
     setBusy(true);
     const body = {
       ...form,
       jamiats: isJc ? [...fullIds] : [],
       limitedAccess: isJc ? grants.map(grantToApi) : [],
-      hifzJamiats: isJc ? [...hifz] : [],
+      ...(isJc ? hifzFields : { hifzJamiats: [], hifzJamaats: [] }),
       resolutions,
     };
     if (initial && !body.password) delete body.password;
@@ -465,45 +459,12 @@ function UserForm({ initial, users, onSaved, onCancel }) {
       {form.role === 'JC' && (
         <div>
           <label className="label">
-            Hifz Us Sehhat access <span className="font-normal text-slate-500">(Jamiats on the Hifz Us Sehhat list)</span>
+            Hifz Us Sehhat access <span className="font-normal text-slate-500">(Jamiats / Jamaats on the Hifz Us Sehhat list)</span>
           </label>
-          {hifzList.length === 0 && hifz.size === 0 ? (
-            <p className="text-sm text-slate-400">No Jamaats are on the Hifz Us Sehhat list yet.</p>
-          ) : (
-            <div className="grid max-h-48 gap-1 overflow-y-auto rounded-md border border-slate-200 p-2 sm:grid-cols-2">
-              {[
-                ...hifzList,
-                // Extra access to a Jamiat no longer on the list stays visible so it can be removed.
-                ...(initial?.hifzJamiats || []).filter((j) => !hifzList.some((h) => h._id === j._id)).map((j) => ({ ...j, jamaats: [] })),
-              ].map((j) => {
-                const viaFull = jamiats.has(j._id);
-                return (
-                  <label key={j._id} className="flex items-start gap-2 rounded px-2 py-1 text-sm hover:bg-slate-50">
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={viaFull || hifz.has(j._id)}
-                      disabled={viaFull}
-                      onChange={() => toggleHifz(j._id)}
-                    />
-                    <span>
-                      {j.name}
-                      <span className="block text-xs text-slate-500">
-                        {viaFull
-                          ? 'Included: full access to this Jamiat'
-                          : j.jamaats.length
-                            ? `${j.jamaats.length} Jamaat${j.jamaats.length === 1 ? '' : 's'} on the list`
-                            : 'No Jamaats on the list now'}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          )}
+          <HifzAccessEditor value={hifz} onChange={setHifz} fullIds={jamiats} initialUser={initial} />
           <p className="mt-1 text-xs text-slate-500">
             JCs get Hifz Us Sehhat automatically for their full-access Jamiats. Tick a Jamiat here to give this user Hifz Us
-            Sehhat for its listed Jamaats as well (Report / Follow-up access is not changed).
+            Sehhat for all its listed Jamaats or only particular ones (Report / Follow-up access is not changed).
           </p>
         </div>
       )}
@@ -591,7 +552,7 @@ export default function Users() {
                 <td className="td">
                   {u.role === 'SUPER_ADMIN' ? (
                     <span className="text-slate-400">All</span>
-                  ) : u.jamiats.length || u.limitedAccess?.length || u.hifzJamiats?.length ? (
+                  ) : u.jamiats.length || u.limitedAccess?.length || u.hifzJamiats?.length || u.hifzJamaats?.length ? (
                     <>
                       {u.jamiats.map((j) => j.name).join(', ')}
                       {(u.limitedAccess || []).filter((g) => g.jamiat).map((g) => (
@@ -606,6 +567,11 @@ export default function Users() {
                       {(u.hifzJamiats || []).map((j) => (
                         <span key={`h-${j._id}`} className="badge ml-1 bg-teal-50 text-teal-700" title="Extra Hifz Us Sehhat access">
                           {j.name} (Hifz Us Sehhat)
+                        </span>
+                      ))}
+                      {(u.hifzJamaats || []).map((m) => (
+                        <span key={`hm-${m._id}`} className="badge ml-1 bg-teal-50 text-teal-700" title="Extra Hifz Us Sehhat access (one Jamaat)">
+                          {m.name} (Hifz Us Sehhat)
                         </span>
                       ))}
                     </>

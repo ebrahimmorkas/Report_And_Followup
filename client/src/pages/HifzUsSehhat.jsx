@@ -12,6 +12,25 @@ const dash = <span className="text-slate-400">—</span>;
 const YesNo = ({ value }) =>
   value ? <span className={`badge ${value === 'Yes' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'}`}>{value}</span> : dash;
 
+/** Yes / No radio buttons; nothing is required, so "Clear" unselects. */
+function YesNoRadio({ name, value, onChange }) {
+  return (
+    <div className="flex flex-wrap items-center gap-5 text-sm">
+      {['Yes', 'No'].map((opt) => (
+        <label key={opt} className="flex cursor-pointer items-center gap-2">
+          <input type="radio" name={name} value={opt} checked={value === opt} onChange={() => onChange(opt)} />
+          {opt}
+        </label>
+      ))}
+      {value && (
+        <button type="button" className="text-xs text-slate-500 hover:underline" onClick={() => onChange('')}>
+          Clear
+        </button>
+      )}
+    </div>
+  );
+}
+
 // ---------- Explanation ("What is Hifz Us Sehhat") ----------
 
 function Intro({ isAdmin }) {
@@ -78,7 +97,7 @@ function IntroEditor({ initial, onClose, onSaved }) {
 // ---------- Add / edit case ----------
 
 function CaseForm({ initial, jamiats, onSaved, onCancel }) {
-  const usable = jamiats.map((j) => ({ ...j, jamaats: j.jamaats.filter((m) => m.isActive) })).filter((j) => j.isActive && j.jamaats.length);
+  const usable = jamiats.map((j) => ({ ...j, jamaats: j.jamaats.filter((m) => m.isActive && !m.removed) })).filter((j) => j.isActive && j.jamaats.length);
   const [form, setForm] = useState({
     jamiat: initial?.jamiat?._id || (usable.length === 1 ? usable[0]._id : ''),
     jamaat: initial?.jamaat?._id || '',
@@ -90,6 +109,7 @@ function CaseForm({ initial, jamiats, onSaved, onCancel }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value, ...(k === 'jamiat' ? { jamaat: '' } : {}) }));
+  const setValue = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const jamaats = usable.find((j) => j._id === form.jamiat)?.jamaats || [];
   const raised = form.caseRaised === 'Yes';
 
@@ -135,11 +155,7 @@ function CaseForm({ initial, jamiats, onSaved, onCancel }) {
 
       <div>
         <label className="label">1. Case raised</label>
-        <select className="input sm:w-48" value={form.caseRaised} onChange={set('caseRaised')}>
-          <option value="">— Select —</option>
-          <option value="Yes">Yes</option>
-          <option value="No">No</option>
-        </select>
+        <YesNoRadio name="caseRaised" value={form.caseRaised} onChange={setValue('caseRaised')} />
       </div>
 
       {raised && (
@@ -150,11 +166,7 @@ function CaseForm({ initial, jamiats, onSaved, onCancel }) {
           </div>
           <div>
             <label className="label">3. Case uploaded on Umoor Iqtesadiyah</label>
-            <select className="input" value={form.uploadedOnUmoor} onChange={set('uploadedOnUmoor')}>
-              <option value="">— Select —</option>
-              <option value="Yes">Yes</option>
-              <option value="No">No</option>
-            </select>
+            <YesNoRadio name="uploadedOnUmoor" value={form.uploadedOnUmoor} onChange={setValue('uploadedOnUmoor')} />
           </div>
         </div>
       )}
@@ -184,11 +196,19 @@ function Cases({ isAdmin, jamiats }) {
   const [showDeleted, setShowDeleted] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  // Super Admin filters on every Jamiat (cases stay visible after a Jamaat leaves the list).
-  const allJamiats = useJamiats();
-  const adminJamaats = useJamaats(isAdmin ? filters.jamiat : '');
-  const jamiatOptions = isAdmin ? allJamiats : jamiats;
-  const jamaatOptions = isAdmin ? adminJamaats : jamiats.find((j) => j._id === filters.jamiat)?.jamaats || [];
+  // Filters list only Hifz Us Sehhat Jamiats / Jamaats. For the Super Admin, ones removed from the list
+  // that still have cases are shown separately, marked "removed".
+  const jamaatOptions = jamiats.find((j) => j._id === filters.jamiat)?.jamaats || [];
+  const options = (items) => {
+    const opt = (x) => <option key={x._id} value={x._id}>{x.name}{x.removed ? ' (removed)' : ''}</option>;
+    const removed = items.filter((x) => x.removed);
+    return (
+      <>
+        {items.filter((x) => !x.removed).map(opt)}
+        {removed.length > 0 && <optgroup label="Removed from Hifz Us Sehhat list">{removed.map(opt)}</optgroup>}
+      </>
+    );
+  };
 
   const load = useCallback(
     async (silent = false) => {
@@ -276,15 +296,11 @@ function Cases({ isAdmin, jamiats }) {
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <select className="input" value={filters.jamiat} onChange={setFilter('jamiat')}>
           <option value="">All Jamiats</option>
-          {jamiatOptions.map((j) => (
-            <option key={j._id} value={j._id}>{j.name}</option>
-          ))}
+          {options(jamiats)}
         </select>
         <select className="input" value={filters.jamaat} onChange={setFilter('jamaat')} disabled={!filters.jamiat}>
           <option value="">All Jamaats</option>
-          {jamaatOptions.map((m) => (
-            <option key={m._id} value={m._id}>{m.name}</option>
-          ))}
+          {options(jamaatOptions)}
         </select>
         <select className="input" value={filters.caseRaised} onChange={setFilter('caseRaised')}>
           <option value="">Case raised: any</option>

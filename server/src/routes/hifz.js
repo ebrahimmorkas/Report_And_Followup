@@ -16,8 +16,8 @@ import { buildWorkbook, rawExcel, readUpload, sendWorkbook } from '../utils/bulk
  * Hifz Us Sehhat.
  *
  * Access: only Jamaats on the Hifz Us Sehhat list (HifzJamaat, isActive) are open. A JC works on the
- * listed Jamaats of their full-access Jamiats, plus of the Jamiats given as extra Hifz access in the
- * user form (user.hifzJamiats). Limited (shared) access to a Jamiat does not give Hifz Us Sehhat.
+ * listed Jamaats of their full-access Jamiats, plus extra Hifz access given in the user form: whole
+ * Jamiats (user.hifzJamiats, all their listed Jamaats) or particular Jamaats (user.hifzJamaats, if listed). Limited (shared) access to a Jamiat does not give Hifz Us Sehhat.
  * When a Jamaat leaves the list its cases stay in the database (Super Admin still sees them);
  * the JC just no longer sees them.
  */
@@ -47,24 +47,30 @@ const jcJamiatIds = (user) => [...new Set([...(user.jamiats || []), ...(user.hif
 async function allowedRows(req) {
   if (req.hifzRows) return req.hifzRows;
   const filter = { isActive: true };
-  if (!isAdmin(req)) filter.jamiat = { $in: jcJamiatIds(req.user) };
+  if (!isAdmin(req)) filter.$or = [{ jamiat: { $in: jcJamiatIds(req.user) } }, { jamaat: { $in: req.user.hifzJamaats || [] } }];
   req.hifzRows = await HifzJamaat.find(filter).lean();
   return req.hifzRows;
 }
 
 const allowedJamaatIds = async (req) => (await allowedRows(req)).map((r) => r.jamaat);
 
-/** Jamiats with their listed Jamaats, sorted by name: [{ _id, name, isActive, jamaats: [{ _id, name, isActive }] }]. */
+/**
+ * Jamiats with their listed Jamaats, sorted by name: [{ _id, name, isActive, removed, jamaats: [{ _id, name, isActive, removed }] }].
+ * `removed` marks rows (row.removed) no longer on the list; a Jamiat is removed when all its Jamaats are.
+ */
 async function groupRows(rows) {
+  const removedIds = new Set(rows.filter((r) => r.removed).map((r) => String(r.jamaat)));
   const jamaats = await Jamaat.find({ _id: { $in: rows.map((r) => r.jamaat) } }).select('name jamiat isActive').sort({ name: 1 }).lean();
   const jamiats = await Jamiat.find({ _id: { $in: [...new Set(jamaats.map((j) => String(j.jamiat)))] } })
     .select('name isActive')
     .sort({ name: 1 })
     .lean();
-  return jamiats.map((j) => ({
-    ...j,
-    jamaats: jamaats.filter((m) => String(m.jamiat) === String(j._id)).map(({ _id, name, isActive }) => ({ _id, name, isActive })),
-  }));
+  return jamiats.map((j) => {
+    const list = jamaats
+      .filter((m) => String(m.jamiat) === String(j._id))
+      .map(({ _id, name, isActive }) => ({ _id, name, isActive, removed: removedIds.has(String(_id)) }));
+    return { ...j, removed: list.every((m) => m.removed), jamaats: list };
+  });
 }
 
 /** Readable snapshot of the whole list for the audit log: { [Jamiat]: 'Jamaat, Jamaat' }. */
@@ -102,7 +108,13 @@ router.put('/intro', adminOnly, async (req, res) => {
 // ---------- Access (who sees the tab, which Jamaats) ----------
 
 router.get('/access', async (req, res) => {
-  const jamiats = await groupRows(await allowedRows(req));
+  const rows = [...(await allowedRows(req))];
+  // Super Admin (case filters): also Jamaats removed from the list that still have cases, marked removed.
+  if (isAdmin(req)) {
+    const listed = new Set(rows.map((r) => String(r.jamaat)));
+    for (const id of await HifzCase.distinct('jamaat')) if (!listed.has(String(id))) rows.push({ jamaat: id, removed: true });
+  }
+  const jamiats = await groupRows(rows);
   res.json({ hasAccess: isAdmin(req) || jamiats.length > 0, jamiats });
 });
 

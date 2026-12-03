@@ -2,6 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import User, { ROLES, ACCESS_MODULES, ACCESS_PERMS } from '../models/User.js';
 import Jamiat from '../models/Jamiat.js';
+import Jamaat from '../models/Jamaat.js';
 import Activity, { CATEGORIES } from '../models/Activity.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { normalizeMobile } from '../utils/mobile.js';
@@ -11,6 +12,13 @@ import { audit } from '../utils/audit.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook } from '../utils/bulkExcel.js';
 
 const router = Router();
+
+async function validateJamaats(ids) {
+  if (!Array.isArray(ids) || !ids.every(isValidId)) return null;
+  const unique = [...new Set(ids)];
+  const count = await Jamaat.countDocuments({ _id: { $in: unique } });
+  return count === unique.length ? unique : null;
+}
 
 async function validateJamiats(ids) {
   if (!Array.isArray(ids) || !ids.every(isValidId)) return null;
@@ -82,7 +90,10 @@ const userSnap = (u) => ({
   Role: u.role === ROLES.SUPER_ADMIN ? 'Super Admin' : 'JC',
   Jamiats: (u.jamiats || []).map((j) => j.name).sort().join(', '),
   'Limited access': (u.limitedAccess || []).map(grantText).join('; '),
-  'Hifz Us Sehhat (extra)': (u.hifzJamiats || []).map((j) => j.name).sort().join(', '),
+  'Hifz Us Sehhat (extra)': [
+    ...(u.hifzJamiats || []).map((j) => `${j.name} (all listed Jamaats)`),
+    ...(u.hifzJamaats || []).map((j) => j.name),
+  ].sort().join(', '),
   Active: u.isActive ? 'Yes' : 'No',
 });
 
@@ -162,6 +173,7 @@ router.get('/', async (req, res) => {
     .populate('limitedAccess.jamiat', 'name isActive')
     .populate('limitedAccess.activities', 'name category')
     .populate('hifzJamiats', 'name isActive')
+    .populate('hifzJamaats', 'name jamiat isActive')
     .sort({ role: -1, name: 1 })
     .lean();
   res.json({ users: users.map(publicUser) });
@@ -181,6 +193,7 @@ router.post('/', async (req, res) => {
   let jamiats = [];
   let limitedAccess = [];
   let hifzJamiats = [];
+  let hifzJamaats = [];
   if (role === ROLES.JC) {
     jamiats = await validateJamiats(req.body?.jamiats || []);
     if (!jamiats) return res.status(400).json({ message: 'Invalid Jamiat selection' });
@@ -189,6 +202,8 @@ router.post('/', async (req, res) => {
     limitedAccess = limited.grants;
     hifzJamiats = await validateJamiats(req.body?.hifzJamiats || []);
     if (!hifzJamiats) return res.status(400).json({ message: 'Invalid Hifz Us Sehhat Jamiat selection' });
+    hifzJamaats = await validateJamaats(req.body?.hifzJamaats || []);
+    if (!hifzJamaats) return res.status(400).json({ message: 'Invalid Hifz Us Sehhat Jamaat selection' });
   }
 
   if (await User.exists({ mobile })) {
@@ -205,6 +220,7 @@ router.post('/', async (req, res) => {
     jamiats,
     limitedAccess,
     hifzJamiats,
+    hifzJamaats,
   });
   const created = await populateUser(user._id);
   await audit(req, { action: 'CREATE', entity: 'User', entityId: user._id, summary: `Added user ${created.name}`, after: userSnap(created) });
@@ -267,10 +283,16 @@ router.put('/:id', async (req, res) => {
       if (!hifzJamiats) return res.status(400).json({ message: 'Invalid Hifz Us Sehhat Jamiat selection' });
       user.hifzJamiats = hifzJamiats;
     }
+    if (req.body?.hifzJamaats !== undefined) {
+      const hifzJamaats = await validateJamaats(req.body.hifzJamaats);
+      if (!hifzJamaats) return res.status(400).json({ message: 'Invalid Hifz Us Sehhat Jamaat selection' });
+      user.hifzJamaats = hifzJamaats;
+    }
   } else {
     user.jamiats = [];
     user.limitedAccess = [];
     user.hifzJamiats = [];
+    user.hifzJamaats = [];
   }
 
   if (typeof isActive === 'boolean') user.isActive = isActive;

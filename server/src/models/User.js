@@ -40,6 +40,8 @@ const userSchema = new mongoose.Schema(
     // Extra Hifz Us Sehhat access given in the user form: Jamiats whose listed Hifz Jamaats this user may
     // work on even without full access to the Jamiat (full-access Jamiats get Hifz Us Sehhat automatically).
     hifzJamiats: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Jamiat' }],
+    // Extra Hifz Us Sehhat access to particular Jamaats only (must also be on the Hifz list to be usable).
+    hifzJamaats: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Jamaat' }],
     isActive: { type: Boolean, default: true },
     passwordChangedAt: { type: Date },
   },
