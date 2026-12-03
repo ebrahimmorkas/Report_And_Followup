@@ -280,6 +280,9 @@ async function buildFilter(req) {
     if (!isAdmin(req) && !filter.jamaat.$in.some((id) => String(id) === jamaat)) return null;
     filter.jamaat = jamaat;
   }
+  // Search by case number (part of it, any case).
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+  if (q) filter.caseNumber = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
   for (const [key, val] of [['caseRaised', caseRaised], ['uploadedOnUmoor', uploadedOnUmoor]]) {
     if (!val) continue;
     if (!['Yes', 'No', 'blank'].includes(val)) return null;
@@ -290,8 +293,18 @@ async function buildFilter(req) {
 
 const yesNoField = (v) => (YES_NO.includes(v ?? '') ? v ?? '' : null);
 
+/** The live case of this Jamaat, other than `excludeId` (one case per Jamaat). */
+const findDuplicate = (jamaatId, excludeId) =>
+  HifzCase.findOne({ jamaat: jamaatId, isDeleted: false, ...(excludeId ? { _id: { $ne: excludeId } } : {}) })
+    .populate(POPULATE)
+    .lean();
+
+const duplicateMessage = (dup) =>
+  `A Hifz Us Sehhat case for ${dup.jamaat?.name} already exists (entered by ${dup.createdBy?.name || 'unknown'} on ` +
+  `${formatDate(dup.createdAt)}). Edit that case instead of adding a new one.`;
+
 /** Validates the form; returns { doc } or { error, status }. */
-async function buildDoc(req) {
+async function buildDoc(req, excludeId = null) {
   const body = req.body || {};
   if (!isValidId(body.jamaat)) return { error: 'Select a Jamaat' };
   if (!(await allowedJamaatIds(req)).some((id) => String(id) === body.jamaat))
@@ -308,6 +321,9 @@ async function buildDoc(req) {
   const description = typeof body.description === 'string' ? body.description.trim() : '';
   if (caseNumber.length > 100) return { error: 'Case number is too long (max 100 characters)' };
   if (description.length > 5000) return { error: 'Description is too long (max 5000 characters)' };
+
+  const dup = await findDuplicate(jamaat._id, excludeId);
+  if (dup) return { status: 409, error: duplicateMessage(dup) };
 
   const raised = caseRaised === 'Yes';
   return {
@@ -344,46 +360,101 @@ router.get('/cases', async (req, res) => {
   res.json({ items, total, page, limit, pages: Math.max(Math.ceil(total / limit), 1) });
 });
 
+// Same layouts as the Report / Follow-up export, built on the Hifz Us Sehhat list:
+// layout=all (default): one sheet per Jamiat on the list, every listed Jamaat (blank row when it has no case);
+//   Jamaats removed from the list that still have cases are included too.
+// layout=filled-sheets: one sheet per Jamiat, only Jamiats / Jamaats that have cases.
+// layout=filled-single: one sheet, only cases, with a Jamiat column, sorted Jamiat -> Jamaat.
+const sheetSafe = (name) => name.replace(/[\\/?*[\]:]/g, '-').slice(0, 31) || 'Sheet';
+const CASE_COLUMNS = [
+  { header: 'Jamaat', key: 'jamaat', width: 30 },
+  { header: 'Case raised', key: 'caseRaised', width: 13 },
+  { header: 'Case number', key: 'caseNumber', width: 18 },
+  { header: 'Case uploaded on Umoor Iqtesadiyah', key: 'uploadedOnUmoor', width: 20 },
+  { header: 'Description', key: 'description', width: 50 },
+  { header: 'Entered by', key: 'createdBy', width: 22 },
+  { header: 'Entered on', key: 'createdAt', width: 13 },
+  { header: 'Last edited by', key: 'updatedBy', width: 22 },
+];
+
 router.get('/cases/export', adminOnly, async (req, res) => {
+  const layout = ['all', 'filled-sheets', 'filled-single'].includes(req.query.layout) ? req.query.layout : 'all';
   const filter = await buildFilter(req);
   if (!filter) return res.status(400).json({ message: 'Invalid filters' });
-  const items = await HifzCase.find(filter).populate(POPULATE).lean();
+  const items = await HifzCase.find(filter).sort({ createdAt: 1 }).populate(POPULATE).lean();
   const name = (v) => v?.name || '';
-  items.sort(
-    (a, b) =>
-      name(a.jamiat).localeCompare(name(b.jamiat)) || name(a.jamaat).localeCompare(name(b.jamaat)) || a.createdAt - b.createdAt
-  );
+
+  // Jamaats to show: those with cases, plus (layout=all) every Jamaat on the list, within the Jamiat / Jamaat filter.
+  const jamaatIds = new Set(items.map((c) => String(c.jamaat?._id)));
+  if (layout === 'all') {
+    const listFilter = { isActive: true };
+    if (req.query.jamiat) listFilter.jamiat = req.query.jamiat;
+    if (req.query.jamaat) listFilter.jamaat = req.query.jamaat;
+    for (const r of await HifzJamaat.find(listFilter).select('jamaat').lean()) jamaatIds.add(String(r.jamaat));
+  }
+  const groups = await groupRows([...jamaatIds].map((id) => ({ jamaat: id })));
+
+  const byJamaat = new Map();
+  for (const c of items) {
+    const k = String(c.jamaat?._id);
+    if (!byJamaat.has(k)) byJamaat.set(k, []);
+    byJamaat.get(k).push(c);
+  }
+  const caseRow = (c, jamaatName) => ({
+    jamaat: jamaatName,
+    caseRaised: c.caseRaised,
+    caseNumber: c.caseNumber,
+    uploadedOnUmoor: c.uploadedOnUmoor,
+    description: c.description,
+    createdBy: name(c.createdBy),
+    createdAt: formatDate(c.createdAt),
+    updatedBy: name(c.updatedBy),
+  });
 
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Hifz Us Sehhat');
-  ws.columns = [
-    { header: 'Jamiat', key: 'jamiat', width: 24 },
-    { header: 'Jamaat', key: 'jamaat', width: 28 },
-    { header: 'Case raised', key: 'caseRaised', width: 13 },
-    { header: 'Case number', key: 'caseNumber', width: 18 },
-    { header: 'Case uploaded on Umoor Iqtesadiyah', key: 'uploadedOnUmoor', width: 20 },
-    { header: 'Description', key: 'description', width: 50 },
-    { header: 'Entered by', key: 'createdBy', width: 22 },
-    { header: 'Entered on', key: 'createdAt', width: 13 },
-    { header: 'Last edited by', key: 'updatedBy', width: 22 },
-  ];
-  ws.getRow(1).font = { bold: true };
-  ws.views = [{ state: 'frozen', ySplit: 1 }];
-  for (const c of items) {
-    ws.addRow({
-      jamiat: name(c.jamiat),
-      jamaat: name(c.jamaat),
-      caseRaised: c.caseRaised,
-      caseNumber: c.caseNumber,
-      uploadedOnUmoor: c.uploadedOnUmoor,
-      description: c.description,
-      createdBy: name(c.createdBy),
-      createdAt: formatDate(c.createdAt),
-      updatedBy: name(c.updatedBy),
-    });
+  const usedNames = new Set();
+  const addSheet = (title, columns, rows) => {
+    let sheetName = sheetSafe(title);
+    for (let n = 2; usedNames.has(sheetName.toLowerCase()); n++) sheetName = sheetSafe(`${title.slice(0, 27)} (${n})`);
+    usedNames.add(sheetName.toLowerCase());
+    const ws = wb.addWorksheet(sheetName);
+    ws.columns = columns;
+    ws.getRow(1).font = { bold: true };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    rows.forEach((r) => ws.addRow(r));
+    ws.eachRow((row) => (row.alignment = { vertical: 'top', wrapText: true }));
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(ws.rowCount, 1), column: columns.length } };
+    // Yes / No dropdowns (with room to add rows).
+    const lastRow = Math.max(ws.rowCount, 1) + 200;
+    for (const key of ['caseRaised', 'uploadedOnUmoor']) {
+      const col = String.fromCharCode(65 + columns.findIndex((c) => c.key === key));
+      ws.dataValidations.add(`${col}2:${col}${lastRow}`, {
+        type: 'list',
+        allowBlank: true,
+        formulae: ['"Yes,No"'],
+        showErrorMessage: true,
+        errorTitle: 'Yes / No',
+        error: 'Choose Yes or No',
+      });
+    }
+  };
+
+  if (layout === 'filled-single') {
+    const rows = [];
+    for (const j of groups) for (const m of j.jamaats) for (const c of byJamaat.get(String(m._id)) || []) rows.push({ jamiat: j.name, ...caseRow(c, m.name) });
+    addSheet('Hifz Us Sehhat', [{ header: 'Jamiat', key: 'jamiat', width: 24 }, ...CASE_COLUMNS], rows);
+  } else {
+    for (const j of groups) {
+      const rows = [];
+      for (const m of j.jamaats) {
+        const cases = byJamaat.get(String(m._id)) || [];
+        if (!cases.length) rows.push({ jamaat: m.name });
+        else cases.forEach((c) => rows.push(caseRow(c, m.name)));
+      }
+      addSheet(j.name, CASE_COLUMNS, rows);
+    }
+    if (!groups.length) addSheet('Hifz Us Sehhat', CASE_COLUMNS, []);
   }
-  ws.eachRow((row) => (row.alignment = { vertical: 'top', wrapText: true }));
-  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(ws.rowCount, 1), column: ws.columns.length } };
 
   const stamp = new Date().toISOString().slice(0, 10);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -405,7 +476,7 @@ router.put('/cases/:id', jcOnly, async (req, res) => {
   const existing = await findOwned(req);
   if (!existing) return res.status(404).json({ message: 'Case not found or you are not allowed to edit it' });
   const before = await loadPopulated(existing._id);
-  const { doc, error, status } = await buildDoc(req);
+  const { doc, error, status } = await buildDoc(req, existing._id);
   if (error) return res.status(status || 400).json({ message: error });
   existing.set({ ...doc, updatedBy: req.user._id });
   await existing.save();
@@ -435,6 +506,8 @@ router.post('/cases/:id/restore', adminOnly, async (req, res) => {
   if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Case not found' });
   const existing = await HifzCase.findOne({ _id: req.params.id, isDeleted: true });
   if (!existing) return res.status(404).json({ message: 'Deleted case not found' });
+  const dup = await findDuplicate(existing.jamaat, existing._id);
+  if (dup) return res.status(409).json({ message: `Cannot restore: ${duplicateMessage(dup).replace(' Edit that case instead of adding a new one.', '')}` });
   existing.set({ isDeleted: false, deletedAt: null, deletedBy: null, updatedBy: req.user._id });
   await existing.save();
   const item = await loadPopulated(existing._id);

@@ -5,7 +5,7 @@ const { ObjectId } = mongoose.Schema.Types;
 export const YES_NO = ['', 'Yes', 'No'];
 
 /**
- * A Hifz Us Sehhat case entered by a JC for one Jamaat. Several cases per Jamaat are allowed.
+ * A Hifz Us Sehhat case entered by a JC for one Jamaat. One live case per Jamaat (checked in routes/hifz.js).
  * Nothing but the Jamaat is required. Case number and "uploaded on Umoor Iqtesadiyah" only apply
  * when Case raised = Yes (cleared otherwise). Deleting is a soft delete (Super Admin can restore).
  */

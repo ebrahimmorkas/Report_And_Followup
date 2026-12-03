@@ -7,7 +7,13 @@ import Alert from '../components/Alert';
 import Modal from '../components/Modal';
 import BulkUpload from '../components/BulkUpload';
 
-const emptyFilters = { jamiat: '', jamaat: '', caseRaised: '', uploadedOnUmoor: '' };
+const emptyFilters = { jamiat: '', jamaat: '', caseRaised: '', uploadedOnUmoor: '', q: '' };
+
+const EXPORT_LAYOUTS = [
+  { value: 'all', label: 'All Jamiats and Jamaats, separate sheets', hint: 'One sheet per Jamiat on the Hifz Us Sehhat list, every listed Jamaat (also those without a case).' },
+  { value: 'filled-sheets', label: 'Only Jamaats with cases, separate sheets', hint: 'One sheet per Jamiat that has cases, listing only Jamaats that have a case.' },
+  { value: 'filled-single', label: 'Only Jamaats with cases, single sheet', hint: 'All cases in one sheet with a Jamiat column, grouped Jamiat-wise.' },
+];
 const dash = <span className="text-slate-400">—</span>;
 const YesNo = ({ value }) =>
   value ? <span className={`badge ${value === 'Yes' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'}`}>{value}</span> : dash;
@@ -195,6 +201,17 @@ function Cases({ isAdmin, jamiats }) {
   const [editing, setEditing] = useState(null); // null | 'new' | case
   const [showDeleted, setShowDeleted] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportLayout, setExportLayout] = useState('all');
+  // Case number search: typed text, applied to the filters after a short pause.
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setFilters((f) => (f.q === search.trim() ? f : { ...f, q: search.trim() }));
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [search]);
 
   // Filters list only Hifz Us Sehhat Jamiats / Jamaats. For the Super Admin, ones removed from the list
   // that still have cases are shown separately, marked "removed".
@@ -253,8 +270,9 @@ function Cases({ isAdmin, jamiats }) {
   };
   const onExport = async () => {
     setExporting(true);
+    setExportOpen(false);
     try {
-      await download(`/hifz/cases/export${qs(filters)}`, 'Hifz_Us_Sehhat.xlsx');
+      await download(`/hifz/cases/export${qs({ ...filters, layout: exportLayout })}`, 'Hifz_Us_Sehhat.xlsx');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -282,7 +300,7 @@ function Cases({ isAdmin, jamiats }) {
           </label>
         )}
         {isAdmin && !showDeleted && (
-          <button className="btn-secondary" onClick={onExport} disabled={exporting}>
+          <button className="btn-secondary" onClick={() => setExportOpen(true)} disabled={exporting}>
             {exporting ? 'Exporting…' : 'Export to Excel'}
           </button>
         )}
@@ -293,7 +311,14 @@ function Cases({ isAdmin, jamiats }) {
         )}
       </div>
 
-      <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
+        <input
+          type="search"
+          className="input"
+          placeholder="Search case number…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
         <select className="input" value={filters.jamiat} onChange={setFilter('jamiat')}>
           <option value="">All Jamiats</option>
           {options(jamiats)}
@@ -318,6 +343,7 @@ function Cases({ isAdmin, jamiats }) {
           className="btn-secondary"
           onClick={() => {
             setFilters(emptyFilters);
+            setSearch('');
             setPage(1);
           }}
         >
@@ -397,6 +423,26 @@ function Cases({ isAdmin, jamiats }) {
         </div>
       </div>
 
+      {exportOpen && (
+        <Modal title="Export to Excel" onClose={() => setExportOpen(false)}>
+          <div className="space-y-3 text-sm">
+            <p className="text-slate-600">How should the data be arranged? The current filters and search apply.</p>
+            {EXPORT_LAYOUTS.map((o) => (
+              <label key={o.value} className="flex items-start gap-2">
+                <input type="radio" className="mt-1" name="hifz-export-layout" checked={exportLayout === o.value} onChange={() => setExportLayout(o.value)} />
+                <span>
+                  <b>{o.label}</b>
+                  <span className="block text-xs text-slate-500">{o.hint}</span>
+                </span>
+              </label>
+            ))}
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+              <button type="button" className="btn-secondary" onClick={() => setExportOpen(false)}>Cancel</button>
+              <button type="button" className="btn-primary" onClick={onExport}>Download</button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {editing && (
         <Modal title={editing === 'new' ? 'Add case' : 'Edit case'} onClose={() => setEditing(null)} wide>
           <CaseForm
