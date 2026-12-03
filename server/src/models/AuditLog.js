@@ -14,7 +14,7 @@ export const AUDIT_ACTIONS = [
   'PASSWORD_CHANGE',
 ];
 
-export const AUDIT_ENTITIES = ['Report', 'Follow-up', 'User', 'Jamiat', 'Jamaat', 'Activity', 'Auth'];
+export const AUDIT_ENTITIES = ['Report', 'Follow-up', 'User', 'Jamiat', 'Jamaat', 'Activity', 'Auth', 'Hifz Case', 'Hifz Us Sehhat'];
 
 /**
  * Append-only record of who did what and when.

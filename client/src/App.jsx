@@ -5,6 +5,7 @@ import Login from './pages/Login';
 import EntriesPage from './pages/EntriesPage';
 import ReadyForReport from './pages/ReadyForReport';
 import ChangePassword from './pages/ChangePassword';
+import HifzUsSehhat from './pages/HifzUsSehhat';
 import Users from './pages/admin/Users';
 import Activities from './pages/admin/Activities';
 import Masters from './pages/admin/Masters';
@@ -35,6 +36,7 @@ export default function App() {
         <Route path="report" element={<EntriesPage kind="report" key="report" />} />
         <Route path="follow-up" element={<EntriesPage kind="followup" key="followup" />} />
         <Route path="ready-for-report" element={<ReadyForReport />} />
+        <Route path="hifz-us-sehhat" element={<HifzUsSehhat />} />
         <Route path="change-password" element={<ChangePassword />} />
         <Route path="admin/users" element={<RequireAuth adminOnly><Users /></RequireAuth>} />
         <Route path="admin/activities" element={<RequireAuth adminOnly><Activities /></RequireAuth>} />

@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { api } from '../api';
 import { fullJamiatIds, hasAccess } from '../access';
 import { useLive } from '../live';
+import { useHifzAccess } from '../hooks';
 
 const linkClass = ({ isActive }) =>
   `block rounded-md px-3 py-2 text-sm font-medium ${
@@ -19,6 +20,8 @@ export default function Layout() {
   const full = new Set(fullJamiatIds(user));
   const limited = (user.limitedAccess || []).filter((g) => g.active && g.jamiat && !full.has(String(g.jamiat._id)));
   const [readyCount, setReadyCount] = useState(0);
+  // JC: the tab is shown only when a Jamaat of their Jamiats is on the Hifz Us Sehhat list.
+  const hifz = useHifzAccess();
 
   useLive(['entries', 'activities', 'me'], () => canEnter && window.dispatchEvent(new Event('ready:changed')));
 
@@ -35,6 +38,7 @@ export default function Layout() {
     { to: '/report', label: 'Report' },
     { to: '/follow-up', label: 'Follow-up' },
     ...(!isAdmin ? [{ to: '/ready-for-report', label: 'Ready for Report', count: readyCount }] : []),
+    ...(isAdmin || hifz.hasAccess ? [{ to: '/hifz-us-sehhat', label: 'Hifz Us Sehhat' }] : []),
     ...(isAdmin
       ? [
           { to: '/admin/users', label: 'Users' },

@@ -19,7 +19,7 @@ function saveBase64(base64, filename) {
  * Excel bulk upload: pick a file, upload, then see what was added and which rows failed (with reasons).
  * @param {{ endpoint: string, templateName: string, columnsHint: string, failedColumns: {key:string,label:string}[], onDone: ()=>void }} props
  */
-export default function BulkUpload({ endpoint, templateName, columnsHint, notes, failedColumns, onDone }) {
+export default function BulkUpload({ endpoint, templateName, columnsHint, notes, failedColumns, onDone, addedLabel = 'Added' }) {
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -59,13 +59,15 @@ export default function BulkUpload({ endpoint, templateName, columnsHint, notes,
           </div>
           <div className="rounded-md bg-green-50 p-3">
             <div className="text-2xl font-semibold text-green-700">{result.created.length}</div>
-            <div className="text-xs text-green-700">Added</div>
+            <div className="text-xs text-green-700">{addedLabel}</div>
           </div>
           <div className={`rounded-md p-3 ${result.failed.length ? 'bg-red-50' : 'bg-slate-50'}`}>
             <div className={`text-2xl font-semibold ${result.failed.length ? 'text-red-700' : ''}`}>{result.failed.length}</div>
             <div className={`text-xs ${result.failed.length ? 'text-red-700' : 'text-slate-500'}`}>Failed</div>
           </div>
         </div>
+
+        {result.message && <div className="rounded-md bg-slate-50 p-3 text-sm text-slate-700">{result.message}</div>}
 
         {result.failed.length > 0 && (
           <div>

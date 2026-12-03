@@ -54,6 +54,8 @@ const KIND = {
   Jamiat: 'masters',
   Jamaat: 'masters',
   User: 'users',
+  'Hifz Case': 'hifz',
+  'Hifz Us Sehhat': 'hifz',
 };
 
 /**

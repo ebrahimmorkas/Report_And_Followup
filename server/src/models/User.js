@@ -37,6 +37,9 @@ const userSchema = new mongoose.Schema(
     // Full access. Several JCs may share a Jamiat (Super Admin chooses transfer or share).
     jamiats: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Jamiat' }],
     limitedAccess: { type: [limitedAccessSchema], default: [] },
+    // Extra Hifz Us Sehhat access given in the user form: Jamiats whose listed Hifz Jamaats this user may
+    // work on even without full access to the Jamiat (full-access Jamiats get Hifz Us Sehhat automatically).
+    hifzJamiats: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Jamiat' }],
     isActive: { type: Boolean, default: true },
     passwordChangedAt: { type: Date },
   },

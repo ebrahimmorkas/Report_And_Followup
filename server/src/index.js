@@ -16,6 +16,7 @@ import masterRoutes from './routes/masters.js';
 import reportRoutes from './routes/reports.js';
 import followUpRoutes from './routes/followups.js';
 import readyForReportRoutes from './routes/readyForReport.js';
+import hifzRoutes from './routes/hifz.js';
 import Report from './models/Report.js';
 import FollowUp from './models/FollowUp.js';
 import AuditLog from './models/AuditLog.js';
@@ -70,6 +71,7 @@ app.use('/api/masters', requireAuth, masterRoutes);
 app.use('/api/reports', requireAuth, reportRoutes);
 app.use('/api/followups', requireAuth, followUpRoutes);
 app.use('/api/ready-for-report', requireAuth, requireRole(ROLES.JC), readyForReportRoutes);
+app.use('/api/hifz', requireAuth, hifzRoutes);
 app.use('/api/audit', requireAuth, requireRole(ROLES.SUPER_ADMIN), auditRoutes);
 app.use('/api', (req, res) => res.status(404).json({ message: 'Not found' }));
 

@@ -28,6 +28,7 @@ export function publicUser(user) {
     jamiats: user.jamiats,
     // Limited access to Jamiats held by others (populated by the caller). `active` = not past its end date.
     limitedAccess: (user.limitedAccess || []).map((g) => ({ ...g, active: isGrantActive(g) })),
+    hifzJamiats: user.hifzJamiats || [],
     isActive: user.isActive,
   };
 }
@@ -38,6 +39,7 @@ export const loadPublicUser = (id) =>
     .populate('jamiats', 'name isActive')
     .populate('limitedAccess.jamiat', 'name isActive')
     .populate('limitedAccess.activities', 'name category')
+    .populate('hifzJamiats', 'name isActive')
     .lean();
 
 router.post('/login', loginLimiter, async (req, res) => {

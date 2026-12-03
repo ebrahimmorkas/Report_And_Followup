@@ -82,6 +82,7 @@ const userSnap = (u) => ({
   Role: u.role === ROLES.SUPER_ADMIN ? 'Super Admin' : 'JC',
   Jamiats: (u.jamiats || []).map((j) => j.name).sort().join(', '),
   'Limited access': (u.limitedAccess || []).map(grantText).join('; '),
+  'Hifz Us Sehhat (extra)': (u.hifzJamiats || []).map((j) => j.name).sort().join(', '),
   Active: u.isActive ? 'Yes' : 'No',
 });
 
@@ -160,6 +161,7 @@ router.get('/', async (req, res) => {
     .populate('jamiats', 'name isActive')
     .populate('limitedAccess.jamiat', 'name isActive')
     .populate('limitedAccess.activities', 'name category')
+    .populate('hifzJamiats', 'name isActive')
     .sort({ role: -1, name: 1 })
     .lean();
   res.json({ users: users.map(publicUser) });
@@ -178,12 +180,15 @@ router.post('/', async (req, res) => {
 
   let jamiats = [];
   let limitedAccess = [];
+  let hifzJamiats = [];
   if (role === ROLES.JC) {
     jamiats = await validateJamiats(req.body?.jamiats || []);
     if (!jamiats) return res.status(400).json({ message: 'Invalid Jamiat selection' });
     const limited = await validateLimited(req.body?.limitedAccess, jamiats);
     if (limited.error) return res.status(400).json({ message: limited.error });
     limitedAccess = limited.grants;
+    hifzJamiats = await validateJamiats(req.body?.hifzJamiats || []);
+    if (!hifzJamiats) return res.status(400).json({ message: 'Invalid Hifz Us Sehhat Jamiat selection' });
   }
 
   if (await User.exists({ mobile })) {
@@ -199,6 +204,7 @@ router.post('/', async (req, res) => {
     role,
     jamiats,
     limitedAccess,
+    hifzJamiats,
   });
   const created = await populateUser(user._id);
   await audit(req, { action: 'CREATE', entity: 'User', entityId: user._id, summary: `Added user ${created.name}`, after: userSnap(created) });
@@ -256,9 +262,15 @@ router.put('/:id', async (req, res) => {
       const full = new Set(user.jamiats.map(String));
       user.limitedAccess = user.limitedAccess.filter((g) => !full.has(String(g.jamiat)));
     }
+    if (req.body?.hifzJamiats !== undefined) {
+      const hifzJamiats = await validateJamiats(req.body.hifzJamiats);
+      if (!hifzJamiats) return res.status(400).json({ message: 'Invalid Hifz Us Sehhat Jamiat selection' });
+      user.hifzJamiats = hifzJamiats;
+    }
   } else {
     user.jamiats = [];
     user.limitedAccess = [];
+    user.hifzJamiats = [];
   }
 
   if (typeof isActive === 'boolean') user.isActive = isActive;

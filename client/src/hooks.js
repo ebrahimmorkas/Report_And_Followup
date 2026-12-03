@@ -45,3 +45,24 @@ export function useActivities(type, { activeOnly = false } = {}) {
   }, [type, activeOnly, version]);
   return activities;
 }
+
+/**
+ * Hifz Us Sehhat access of the current user: { hasAccess, jamiats: [{ _id, name, jamaats: [...] }] }.
+ * Super Admin: always has access (jamiats = the whole list). JC: only Jamaats on the list in their Jamiats.
+ */
+export function useHifzAccess() {
+  const [access, setAccess] = useState({ loaded: false, hasAccess: false, jamiats: [] });
+  const [version, setVersion] = useState(0);
+  useLive(['hifz', 'masters', 'me'], () => setVersion((v) => v + 1));
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get('/hifz/access')
+      .then((d) => !cancelled && setAccess({ loaded: true, ...d }))
+      .catch(() => !cancelled && setAccess({ loaded: true, hasAccess: false, jamiats: [] }));
+    return () => {
+      cancelled = true;
+    };
+  }, [version]);
+  return access;
+}
