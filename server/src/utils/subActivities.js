@@ -127,6 +127,63 @@ function answersOnly(s) {
   return parts.join(', ');
 }
 
+// ---------- Answers of the activity itself ----------
+// Each predefined answer has a description that only the Super Admin sees (never sent to JCs).
+// "Other" is always offered too and shows Description + Issues boxes, as for sub activities.
+
+/**
+ * Validates the Super Admin's answer list for an activity: [{ _id?, text, description }].
+ */
+export function readAnswerDefs(raw) {
+  if (raw === undefined || raw === null) return { answers: [] };
+  if (!Array.isArray(raw)) return { error: 'Invalid answers' };
+  if (raw.length > MAX_ANSWERS) return { error: `At most ${MAX_ANSWERS} answers` };
+  const seen = new Set();
+  const answers = [];
+  for (const [i, item] of raw.entries()) {
+    const text = clean(item?.text);
+    if (!text) return { error: `Answer #${i + 1}: answer is required` };
+    if (text.length > 100) return { error: `Answer "${text.slice(0, 30)}…" is too long (max 100 characters)` };
+    if (lower(text) === lower(OTHER_ANSWER)) return { error: `"${OTHER_ANSWER}" is always offered; do not add it as an answer` };
+    if (seen.has(lower(text))) return { error: `Answer "${text}" is listed twice` };
+    seen.add(lower(text));
+    const description = typeof item.description === 'string' ? item.description.trim() : '';
+    if (description.length > 2000) return { error: `Answer "${text}": description is too long (max 2000 characters)` };
+    const a = { text, description };
+    if (item._id && isValidId(item._id)) a._id = item._id;
+    answers.push(a);
+  }
+  return { answers };
+}
+
+/** "Done (description); Not done" for the audit log (Super Admin only). */
+export const answerDefsText = (answers = []) =>
+  (answers || []).map((a) => (a.description ? `${a.text} (${a.description})` : a.text)).join('; ');
+
+/** Activity answers without the Super Admin-only descriptions (for JCs). */
+export const publicAnswers = (answers = []) => (answers || []).map((a) => ({ _id: a._id, text: a.text }));
+
+/**
+ * Validates a JC's answers for the activity itself. Body: { answers: string[], other, otherDescription, otherIssues }.
+ * `previous` = the entry's saved activity answers (same activity): answers removed later stay allowed there.
+ * Returns { activityAnswers } (null when nothing ticked) or { error }.
+ */
+export function readActivityAnswers(raw, activity, previous = null) {
+  if (raw === undefined || raw === null || !activity) return { activityAnswers: null };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Invalid activity answers' };
+  // Same rules as one sub activity, under a fixed key.
+  const def = { _id: 'activity', name: activity.name, answers: (activity.answers || []).map((a) => a.text) };
+  const prev = previous ? [{ subActivity: 'activity', name: activity.name, answers: previous.answers || [] }] : [];
+  const { subAnswers, error } = readSubAnswers([{ ...raw, subActivity: 'activity' }], { subActivities: [def] }, prev);
+  if (error) return { error: error.replace(`Sub activity "${activity.name}"`, 'Activity answers') };
+  if (!subAnswers.length) return { activityAnswers: null };
+  const { answers, other, otherDescription, otherIssues } = subAnswers[0];
+  return { activityAnswers: { answers, other, otherDescription, otherIssues } };
+}
+
+/** The activity's answers as text, e.g. "Done, Other (Description: …; Issues: …)". */
+export const activityAnswersText = (a) => (a && (a.answers?.length || a.other) ? answersOnly(a) : '');
+
 /** All sub activity answers of an entry as text (audit log). */
 export const subAnswersText = (list = [], sep = '\n') => (list || []).map((s) => `${s.name}: ${answersOnly(s)}`).join(sep);
 

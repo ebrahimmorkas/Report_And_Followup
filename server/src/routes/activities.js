@@ -5,7 +5,18 @@ import { ROLES } from '../models/User.js';
 import { isValidId } from '../utils/http.js';
 import { audit } from '../utils/audit.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook, yesNo as yesNoCell } from '../utils/bulkExcel.js';
-import { answerError, cleanAnswers, MAX_SUB_ACTIVITIES, OTHER_ANSWER, readSubActivityDefs, subActivityDefsText } from '../utils/subActivities.js';
+import {
+  answerDefsText,
+  answerError,
+  cleanAnswers,
+  MAX_ANSWERS,
+  MAX_SUB_ACTIVITIES,
+  OTHER_ANSWER,
+  publicAnswers,
+  readAnswerDefs,
+  readSubActivityDefs,
+  subActivityDefsText,
+} from '../utils/subActivities.js';
 
 const router = Router();
 const adminOnly = requireRole(ROLES.SUPER_ADMIN);
@@ -19,6 +30,8 @@ router.get('/', async (req, res) => {
   if (CATEGORIES.includes(req.query.category)) filter.category = req.query.category;
   if (req.user.role !== ROLES.SUPER_ADMIN || req.query.active === 'true') filter.isActive = true;
   const activities = await Activity.find(filter).sort({ name: 1 }).lean();
+  // Answer descriptions are for the Super Admin only.
+  if (req.user.role !== ROLES.SUPER_ADMIN) for (const a of activities) a.answers = publicAnswers(a.answers);
   res.json({ activities, categories: CATEGORIES });
 });
 
@@ -31,6 +44,12 @@ function readBody(body = {}) {
   if (!showInReport && !showInFollowUp) return { error: 'Select Report, Follow-up, or both' };
   const data = { name, category: body.category, showInReport, showInFollowUp };
   if (typeof body.isActive === 'boolean') data.isActive = body.isActive;
+  // Optional answers of the activity itself (left unchanged when not sent).
+  if (body.answers !== undefined) {
+    const { answers, error } = readAnswerDefs(body.answers);
+    if (error) return { error };
+    data.answers = answers;
+  }
   // Optional sub activities with their answers (left unchanged when not sent).
   if (body.subActivities !== undefined) {
     const { subActivities, error } = readSubActivityDefs(body.subActivities);
@@ -41,7 +60,7 @@ function readBody(body = {}) {
 }
 
 const yesNo = (v) => (v ? 'Yes' : 'No');
-const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), 'Sub Activities': subActivityDefsText(a.subActivities) });
+const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), 'Sub Activities': subActivityDefsText(a.subActivities) });
 
 function duplicate(res, e) {
   if (e.code === 11000) return res.status(409).json({ message: 'An activity with this name already exists' });
@@ -102,12 +121,14 @@ const ACTIVITY_COLUMNS = {
   category: ['Category'],
   report: ['Report', 'Show in Report'],
   followUp: ['Follow-up', 'Follow up', 'Followup', 'Show in Follow-up'],
+  activityAnswer: ['Activity answer', 'Activity answers'],
+  answerDescription: ['Answer description', 'Activity answer description'],
   subActivity: ['Sub activity', 'Sub-activity', 'Subactivity'],
   answers: ['Answers', 'Answers (comma-separated)', 'Answer'],
 };
-const OPTIONAL_COLUMNS = ['subActivity', 'answers'];
-const ACTIVITY_HEADERS = ['Name', 'Category', 'Report', 'Follow-up', 'Sub activity', 'Answers (comma-separated)'];
-const ACTIVITY_WIDTHS = [36, 14, 10, 12, 28, 50];
+const OPTIONAL_COLUMNS = ['activityAnswer', 'answerDescription', 'subActivity', 'answers'];
+const ACTIVITY_HEADERS = ['Name', 'Category', 'Report', 'Follow-up', 'Activity answer', 'Answer description', 'Sub activity', 'Answers (comma-separated)'];
+const ACTIVITY_WIDTHS = [36, 14, 10, 12, 24, 40, 28, 50];
 const ACTIVITY_DROPDOWNS = [
   { col: 'B', list: `"${CATEGORIES.join(',')}"`, error: `Choose ${CATEGORIES.join(', ')}` },
   { col: 'C', list: '"Yes,No"', error: 'Choose Yes or No' },
@@ -136,10 +157,10 @@ export function buildActivityTemplate() {
           ['Marathon', 'Riyadah', 'Yes', 'Yes'],
           ['Cleanliness Drive', 'Nazafat', 'Yes', 'No'],
           ['Community Kitchen Project', 'Project', 'No', 'Yes'],
-          ['Eye Camp', 'Tibb', 'No', 'Yes', 'Eye test', 'Normal, Needs glasses, Referred to doctor'],
-          ['Eye Camp', '', '', '', 'Glasses given', 'Yes, No'],
-          ['World Diabetes Day', 'Tibb', 'Yes', 'Yes', 'Sugar test', 'Normal, High, Low'],
-          ['World Diabetes Day', '', '', '', 'Awareness talk', 'Done, Not done'],
+          ['Eye Camp', 'Tibb', 'No', 'Yes', 'Conducted', 'Camp held as planned', 'Eye test', 'Normal, Needs glasses, Referred to doctor'],
+          ['Eye Camp', '', '', '', 'Postponed', 'Camp moved to a later date', 'Glasses given', 'Yes, No'],
+          ['World Diabetes Day', 'Tibb', 'Yes', 'Yes', '', '', 'Sugar test', 'Normal, High, Low'],
+          ['World Diabetes Day', '', '', '', '', '', 'Awareness talk', 'Done, Not done'],
           [],
           [],
           [],
@@ -149,10 +170,11 @@ export function buildActivityTemplate() {
           ['Report: Yes = shown in the Report tab, No = not shown.'],
           ['Follow-up: Yes = shown in the Follow-up tab, No = not shown.'],
           ['At least one of Report / Follow-up must be Yes.'],
-          ['Sub activity and Answers are optional. Answers are separated by commas.'],
+          ['Activity answer: one answer of the activity itself per row (optional). Answer description: seen only by the Super Admin (optional).'],
+          ['Sub activity and Answers are optional. Answers of a sub activity are separated by commas.'],
           [`"${OTHER_ANSWER}" is always offered to the JC as an answer, so do not add it.`],
-          ['For more sub activities of the same activity, add more rows with the same Name; Category, Report and Follow-up are needed only on its first row.'],
-          ['If the activity already exists, its new sub activities / answers are added (nothing else changes). An existing activity without a sub activity is listed as failed.'],
+          ['For more activity answers or sub activities of the same activity, add more rows with the same Name; Category, Report and Follow-up are needed only on its first row.'],
+          ['If the activity already exists, its new answers / sub activities are added (nothing else changes). An existing activity with nothing new is listed as failed.'],
           ['Only the first sheet ("Activities") is uploaded. Rows with mistakes are skipped and listed after upload.'],
         ],
       },
@@ -174,11 +196,18 @@ function mergeSub(list, name, answers) {
     return { list: next, added: answers.length ? `sub activity ${name} (${answers.join(', ')})` : `sub activity ${name}` };
   }
   const missing = answers.filter((a) => !sub.answers.some((x) => x.toLowerCase() === a.toLowerCase()));
-  if (!missing.length) return { error: 'This sub activity and its answers already exist (nothing added)' };
+  if (!missing.length) return { list: next, added: '' };
   sub.answers.push(...missing);
   const err = answerError(sub.answers, sub.name);
   if (err) return { error: err };
   return { list: next, added: `answers ${missing.join(', ')} to ${sub.name}` };
+}
+
+/** Adds one answer of the activity itself. Returns { list, added } or { error }. */
+function mergeAnswer(list, text, description) {
+  if (list.some((a) => a.text.toLowerCase() === text.toLowerCase())) return { list, added: '' };
+  if (list.length >= MAX_ANSWERS) return { error: `At most ${MAX_ANSWERS} answers per activity` };
+  return { list: [...list, { text, description }], added: `answer ${text}` };
 }
 
 router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
@@ -197,31 +226,48 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     if (name.length > 100) { fail('Name is too long (max 100 characters)'); continue; }
     const key = name.toLowerCase();
 
+    // Answer of the activity itself (one per row) with its Super Admin-only description.
+    const answerText = values.activityAnswer.replace(/\s+/g, ' ').trim();
+    const answerDescription = values.answerDescription.trim();
+    if (!answerText && answerDescription) { fail('Answer description is given but Activity answer is missing'); continue; }
+    if (answerText.length > 100) { fail('Activity answer is too long (max 100 characters)'); continue; }
+    if (answerText.toLowerCase() === OTHER_ANSWER.toLowerCase()) { fail(`"${OTHER_ANSWER}" is always offered; do not add it as an answer`); continue; }
+    if (answerDescription.length > 2000) { fail('Answer description is too long (max 2000 characters)'); continue; }
+
     const subName = values.subActivity.replace(/\s+/g, ' ').trim();
     const answers = cleanAnswers(values.answers.split(','));
     if (!subName && values.answers) { fail('Answers are given but Sub activity is missing'); continue; }
     if (subName.length > 100) { fail('Sub activity name is too long (max 100 characters)'); continue; }
     const ansErr = subName && answerError(answers, subName);
     if (ansErr) { fail(ansErr); continue; }
+    const result = { name, subActivity: subName, answers: answers.join(', '), activityAnswer: answerText };
 
     const current = byName.get(key);
     if (current) {
-      // Existing activity (in the database, or created by an earlier row of this file): add the sub activity.
-      if (!subName) { fail(seen.has(key) ? `Same activity as row ${seen.get(key)}` : 'This activity already exists'); continue; }
-      const merged = mergeSub(current.subActivities || [], subName, answers);
-      if (merged.error) { fail(merged.error); continue; }
+      // Existing activity (in the database, or created by an earlier row of this file): add what is new.
+      if (!subName && !answerText) { fail(seen.has(key) ? `Same activity as row ${seen.get(key)}` : 'This activity already exists'); continue; }
+      const ans = answerText ? mergeAnswer(current.answers || [], answerText, answerDescription) : { list: current.answers || [], added: '' };
+      if (ans.error) { fail(ans.error); continue; }
+      const sub = subName ? mergeSub(current.subActivities || [], subName, answers) : { list: current.subActivities || [], added: '' };
+      if (sub.error) { fail(sub.error); continue; }
+      const added = [ans.added, sub.added].filter(Boolean).join(' and ');
+      if (!added) { fail('These answers / sub activity already exist (nothing added)'); continue; }
       try {
-        const activity = await Activity.findByIdAndUpdate(current._id, { subActivities: merged.list }, { new: true, runValidators: true }).lean();
+        const activity = await Activity.findByIdAndUpdate(
+          current._id,
+          { answers: ans.list, subActivities: sub.list },
+          { new: true, runValidators: true }
+        ).lean();
         await audit(req, {
           action: 'UPDATE',
           entity: 'Activity',
           entityId: activity._id,
-          summary: `Added ${merged.added} to activity ${activity.name} (Excel upload)`,
+          summary: `Added ${added} to activity ${activity.name} (Excel upload)`,
           before: snap(current),
           after: snap(activity),
         });
         byName.set(key, activity);
-        created.push({ row: rowNumber, name: activity.name, category: activity.category, report: yesNo(activity.showInReport), followUp: yesNo(activity.showInFollowUp), subActivity: subName, answers: answers.join(', ') });
+        created.push({ row: rowNumber, ...result, category: activity.category, report: yesNo(activity.showInReport), followUp: yesNo(activity.showInFollowUp) });
       } catch {
         fail('Could not save this row');
       }
@@ -238,12 +284,18 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     if (!showInReport && !showInFollowUp) { fail('Report or Follow-up (or both) must be Yes'); continue; }
 
     try {
-      const subActivities = subName ? [{ name: subName, answers }] : [];
-      const activity = await Activity.create({ name, category, showInReport, showInFollowUp, subActivities });
+      const activity = await Activity.create({
+        name,
+        category,
+        showInReport,
+        showInFollowUp,
+        answers: answerText ? [{ text: answerText, description: answerDescription }] : [],
+        subActivities: subName ? [{ name: subName, answers }] : [],
+      });
       byName.set(key, activity.toObject());
       seen.set(key, rowNumber);
       await audit(req, { action: 'CREATE', entity: 'Activity', entityId: activity._id, summary: `Added activity ${name} (Excel upload)`, after: snap(activity) });
-      created.push({ row: rowNumber, name, category, report: yesNo(showInReport), followUp: yesNo(showInFollowUp), subActivity: subName, answers: answers.join(', ') });
+      created.push({ row: rowNumber, ...result, category, report: yesNo(showInReport), followUp: yesNo(showInFollowUp) });
     } catch (e) {
       fail(e.code === 11000 ? 'This activity already exists' : 'Could not save this row');
     }
@@ -254,7 +306,7 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
         sheetName: 'Activities',
         headers: [...ACTIVITY_HEADERS, 'Error'],
         widths: [...ACTIVITY_WIDTHS, 50],
-        rows: failed.map((f) => [f.name, f.category, f.report, f.followUp, f.subActivity, f.answers, `Row ${f.row}: ${f.reason}`]),
+        rows: failed.map((f) => [f.name, f.category, f.report, f.followUp, f.activityAnswer, f.answerDescription, f.subActivity, f.answers, `Row ${f.row}: ${f.reason}`]),
         validations: ACTIVITY_DROPDOWNS,
       })).toString('base64')
     : null;

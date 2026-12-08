@@ -5,7 +5,7 @@ import Report from '../models/Report.js';
 import Jamaat from '../models/Jamaat.js';
 import Jamiat from '../models/Jamiat.js';
 import Activity from '../models/Activity.js';
-import { readSubAnswers } from '../utils/subActivities.js';
+import { readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
 import { activityLabel, NOT_DELETED } from '../models/entryActivity.js';
 import { isValidId } from '../utils/http.js';
 import { formatDate } from '../utils/dates.js';
@@ -28,8 +28,8 @@ const router = Router();
 const POPULATE = [
   { path: 'jamiat', select: 'name' },
   { path: 'jamaat', select: 'name' },
-  // subActivities: the move form asks the sub activity answers afresh (they start empty).
-  { path: 'activity', select: 'name category subActivities' },
+  // subActivities / answers (without the Super Admin-only descriptions): the move form asks the sub activity answers afresh (they start empty).
+  { path: 'activity', select: 'name category subActivities answers.text answers._id' },
   { path: 'inPlaceOf', select: 'name category' },
   { path: 'createdBy', select: 'name mobile' },
 ];
@@ -114,6 +114,8 @@ router.post('/:id', async (req, res) => {
   const listed = followUp.activity ? await Activity.findById(followUp.activity).lean() : null;
   const sub = readSubAnswers(req.body?.subAnswers, listed);
   if (sub.error) return res.status(400).json({ message: sub.error });
+  const main = readActivityAnswers(req.body?.activityAnswers, listed);
+  if (main.error) return res.status(400).json({ message: main.error });
 
   if (!(await Jamaat.exists({ _id: followUp.jamaat, isActive: true }))) return res.status(400).json({ message: 'Jamaat not found or inactive' });
   if (!(await Jamiat.exists({ _id: followUp.jamiat, isActive: true }))) return res.status(400).json({ message: 'This Jamiat is inactive' });
@@ -135,6 +137,7 @@ router.post('/:id', async (req, res) => {
     customActivity: followUp.customActivity,
     customCategory: followUp.customCategory,
     inPlaceOf: followUp.inPlaceOf,
+    activityAnswers: main.activityAnswers,
     subAnswers: sub.subAnswers,
     activityKey,
     createdBy: req.user._id,

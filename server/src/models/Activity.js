@@ -10,6 +10,14 @@ const activitySchema = new mongoose.Schema(
     showInReport: { type: Boolean, default: false },
     showInFollowUp: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
+    // Optional answers of the activity itself; description is seen only by the Super Admin.
+    // "Other" is always offered too (not stored here).
+    answers: [
+      {
+        text: { type: String, required: true, trim: true },
+        description: { type: String, trim: true, default: '' },
+      },
+    ],
     // Optional sub activities, each with its own answers. "Other" is always offered too (not stored here).
     subActivities: [
       {

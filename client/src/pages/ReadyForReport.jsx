@@ -7,7 +7,7 @@ import Modal from '../components/Modal';
 import { CATEGORY_STYLE, entryCategory } from '../categories';
 import { hasAccess } from '../access';
 import { useLive } from '../live';
-import { SubAnswersInput, SubAnswersLink, toAnswerBody } from '../components/SubActivities';
+import { ActivityAnswersInput, SubAnswersInput, SubAnswersLink, toActivityAnswerBody, toActivityAnswerState, toAnswerBody } from '../components/SubActivities';
 
 /** Tells the sidebar to refresh its "Ready for Report" count. */
 export const notifyReadyChanged = () => window.dispatchEvent(new Event('ready:changed'));
@@ -41,6 +41,7 @@ function MoveForm({ item, onSaved, onCancel }) {
   const [remarks, setRemarks] = useState('');
   // Sub activity answers start empty: the JC answers them for the report.
   const [subState, setSubState] = useState({});
+  const [mainState, setMainState] = useState(() => toActivityAnswerState(null));
   const [extras, setExtras] = useState(item.extraActivities.map((e) => ({ name: e.name, date: '' })));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,7 @@ function MoveForm({ item, onSaved, onCancel }) {
     setError('');
     setBusy(true);
     try {
-      await api.post(`/ready-for-report/${item._id}`, { conductedDate: date, remarks, extraActivities: extras, subAnswers: toAnswerBody(subState) });
+      await api.post(`/ready-for-report/${item._id}`, { conductedDate: date, remarks, extraActivities: extras, activityAnswers: toActivityAnswerBody(mainState), subAnswers: toAnswerBody(subState) });
       onSaved();
     } catch (err) {
       setError(err.message);
@@ -83,6 +84,10 @@ function MoveForm({ item, onSaved, onCancel }) {
           </p>
         )}
       </div>
+
+      {!item.customActivity && item.activity && (
+        <ActivityAnswersInput activity={item.activity} value={mainState} onChange={setMainState} />
+      )}
 
       {!item.customActivity && item.activity?.subActivities?.length > 0 && (
         <SubAnswersInput subActivities={item.activity.subActivities} value={subState} onChange={setSubState} />

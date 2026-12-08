@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Modal from './Modal';
 
-/** Always offered as an extra answer; ticking it shows Description and Issues for that sub activity. */
+/** Always offered as an extra answer; ticking it shows Description and Issues boxes. */
 export const OTHER_ANSWER = 'Other';
 
 /**
@@ -26,30 +26,96 @@ function definitions(subActivities = [], saved = []) {
   return defs;
 }
 
-/** Saved answers -> form state keyed by sub activity id. */
+const empty = { answers: [], other: false, otherDescription: '', otherIssues: '' };
+const toOne = (s) => ({ answers: [...(s.answers || [])], other: Boolean(s.other), otherDescription: s.otherDescription || '', otherIssues: s.otherIssues || '' });
+const hasAny = (v) => v && (v.answers.length || v.other);
+const oneBody = (v) => ({
+  answers: v.answers,
+  other: v.other,
+  otherDescription: v.other ? v.otherDescription : '',
+  otherIssues: v.other ? v.otherIssues : '',
+});
+
+/** Saved sub activity answers -> form state keyed by sub activity id. */
 export function toAnswerState(saved = []) {
-  return Object.fromEntries(
-    saved.map((s) => [
-      String(s.subActivity),
-      { answers: [...s.answers], other: Boolean(s.other), otherDescription: s.otherDescription || '', otherIssues: s.otherIssues || '' },
-    ])
+  return Object.fromEntries((saved || []).map((s) => [String(s.subActivity), toOne(s)]));
+}
+
+/** Sub activity form state -> request body (only sub activities with something ticked). */
+export function toAnswerBody(state) {
+  return Object.entries(state)
+    .filter(([, v]) => hasAny(v))
+    .map(([subActivity, v]) => ({ subActivity, ...oneBody(v) }));
+}
+
+/** Saved activity answers -> form state. */
+export const toActivityAnswerState = (saved) => (saved ? toOne(saved) : { ...empty });
+
+/** Activity answers form state -> request body (null when nothing ticked). */
+export const toActivityAnswerBody = (v) => (hasAny(v) ? oneBody(v) : null);
+
+/** Tick boxes for one list of answers plus "Other" (with Description + Issues boxes). */
+function AnswerCard({ title, badge, answers, removed = new Set(), value, onChange }) {
+  const v = { ...empty, ...value };
+  const update = (patch) => onChange({ ...v, ...patch });
+  const toggle = (a) => update({ answers: v.answers.includes(a) ? v.answers.filter((x) => x !== a) : [...v.answers, a] });
+  return (
+    <div className="rounded-md border border-slate-200 p-3">
+      {title && (
+        <div className="mb-2 text-sm font-medium">
+          {title}
+          {badge && <span className="badge ml-2 bg-slate-100 text-slate-500">{badge}</span>}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+        {answers.map((a) => (
+          <label key={a} className="flex items-center gap-2">
+            <input type="checkbox" checked={v.answers.includes(a)} onChange={() => toggle(a)} />
+            {a}
+            {removed.has(a) && <span className="text-xs text-slate-400">(removed)</span>}
+          </label>
+        ))}
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={v.other} onChange={(e) => update({ other: e.target.checked })} />
+          {OTHER_ANSWER}
+        </label>
+      </div>
+      {v.other && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="label">Description</label>
+            <textarea className="input" rows={2} maxLength={2000} value={v.otherDescription} onChange={(e) => update({ otherDescription: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Issues</label>
+            <textarea className="input" rows={2} maxLength={2000} value={v.otherIssues} onChange={(e) => update({ otherIssues: e.target.value })} />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
-/** Form state -> request body (only sub activities with something ticked). */
-export function toAnswerBody(state) {
-  return Object.entries(state)
-    .filter(([, v]) => v.answers.length || v.other)
-    .map(([subActivity, v]) => ({
-      subActivity,
-      answers: v.answers,
-      other: v.other,
-      otherDescription: v.other ? v.otherDescription : '',
-      otherIssues: v.other ? v.otherIssues : '',
-    }));
+/**
+ * JC input for the activity's own answers (tick one or more, optional). Shown only when the activity has
+ * predefined answers, or this entry already has some saved. JCs never see the answer descriptions.
+ * @param {{ activity: any, saved?: any, value: object, onChange: (v: object) => void }} props
+ */
+export function ActivityAnswersInput({ activity, saved = null, value, onChange }) {
+  const current = (activity?.answers || []).map((a) => a.text);
+  const removed = new Set((saved?.answers || []).filter((a) => !current.includes(a)));
+  const answers = [...current, ...removed];
+  if (!answers.length && !saved?.other) return null;
+  return (
+    <div>
+      <div className="mb-2">
+        <div className="text-sm font-medium text-slate-700">Answers</div>
+        <div className="text-xs text-slate-500">Optional. Tick one or more; “Other” lets you describe it.</div>
+      </div>
+      <AnswerCard answers={answers} removed={removed} value={value} onChange={onChange} />
+    </div>
+  );
 }
-
-const empty = { answers: [], other: false, otherDescription: '', otherIssues: '' };
 
 /**
  * JC input: for each sub activity, tick one or more answers (all optional). "Other" shows a Description
@@ -59,13 +125,6 @@ const empty = { answers: [], other: false, otherDescription: '', otherIssues: ''
 export function SubAnswersInput({ subActivities, saved = [], value, onChange }) {
   const defs = definitions(subActivities, saved);
   if (!defs.length) return null;
-
-  const update = (id, patch) => onChange({ ...value, [id]: { ...empty, ...value[id], ...patch } });
-  const toggle = (id, answer) => {
-    const cur = value[id]?.answers || [];
-    update(id, { answers: cur.includes(answer) ? cur.filter((a) => a !== answer) : [...cur, answer] });
-  };
-
   return (
     <div>
       <div className="mb-2">
@@ -73,104 +132,88 @@ export function SubAnswersInput({ subActivities, saved = [], value, onChange }) 
         <div className="text-xs text-slate-500">Optional. Tick one or more answers for each; “Other” lets you describe it.</div>
       </div>
       <div className="space-y-3">
-        {defs.map((d) => {
-          const v = { ...empty, ...value[d.id] };
-          return (
-            <div key={d.id} className="rounded-md border border-slate-200 p-3">
-              <div className="mb-2 text-sm font-medium">
-                {d.name}
-                {d.gone && <span className="badge ml-2 bg-slate-100 text-slate-500">removed from list</span>}
-              </div>
-              <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-                {d.answers.map((a) => (
-                  <label key={a} className="flex items-center gap-2">
-                    <input type="checkbox" checked={v.answers.includes(a)} onChange={() => toggle(d.id, a)} />
-                    {a}
-                    {d.removed.has(a) && <span className="text-xs text-slate-400">(removed)</span>}
-                  </label>
-                ))}
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={v.other} onChange={(e) => update(d.id, { other: e.target.checked })} />
-                  {OTHER_ANSWER}
-                </label>
-              </div>
-              {v.other && (
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="label">Description</label>
-                    <textarea
-                      className="input"
-                      rows={2}
-                      maxLength={2000}
-                      value={v.otherDescription}
-                      onChange={(e) => update(d.id, { otherDescription: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label className="label">Issues</label>
-                    <textarea
-                      className="input"
-                      rows={2}
-                      maxLength={2000}
-                      value={v.otherIssues}
-                      onChange={(e) => update(d.id, { otherIssues: e.target.value })}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {defs.map((d) => (
+          <AnswerCard
+            key={d.id}
+            title={d.name}
+            badge={d.gone ? 'removed from list' : ''}
+            answers={d.answers}
+            removed={d.removed}
+            value={value[d.id]}
+            onChange={(v) => onChange({ ...value, [d.id]: v })}
+          />
+        ))}
       </div>
     </div>
   );
 }
 
-/** Read-only list of an entry's sub activity answers. */
-export function SubAnswersView({ list = [] }) {
-  if (!list.length) return <p className="text-sm text-slate-500">No sub activity answered.</p>;
+/** Read-only chosen answers (+ Other's Description / Issues). */
+function AnswerView({ title, a }) {
   return (
-    <div className="space-y-3">
-      {list.map((s) => (
-        <div key={s.subActivity} className="rounded-md border border-slate-200 p-3 text-sm">
-          <div className="font-medium">{s.name}</div>
-          <div className="mt-1 flex flex-wrap gap-1">
-            {s.answers.map((a) => (
-              <span key={a} className="badge bg-indigo-50 text-indigo-700">{a}</span>
-            ))}
-            {s.other && <span className="badge bg-amber-50 text-amber-700">{OTHER_ANSWER}</span>}
+    <div className="rounded-md border border-slate-200 p-3 text-sm">
+      {title && <div className="font-medium">{title}</div>}
+      <div className="mt-1 flex flex-wrap gap-1">
+        {a.answers.map((x) => (
+          <span key={x} className="badge bg-indigo-50 text-indigo-700">{x}</span>
+        ))}
+        {a.other && <span className="badge bg-amber-50 text-amber-700">{OTHER_ANSWER}</span>}
+      </div>
+      {a.other && (a.otherDescription || a.otherIssues) && (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <div>
+            <div className="text-xs text-slate-500">Description</div>
+            <div className="whitespace-pre-wrap break-words">{a.otherDescription || <span className="text-slate-400">—</span>}</div>
           </div>
-          {s.other && (s.otherDescription || s.otherIssues) && (
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
-              <div>
-                <div className="text-xs text-slate-500">Description</div>
-                <div className="whitespace-pre-wrap break-words">{s.otherDescription || <span className="text-slate-400">—</span>}</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500">Issues</div>
-                <div className="whitespace-pre-wrap break-words">{s.otherIssues || <span className="text-slate-400">—</span>}</div>
-              </div>
-            </div>
-          )}
+          <div>
+            <div className="text-xs text-slate-500">Issues</div>
+            <div className="whitespace-pre-wrap break-words">{a.otherIssues || <span className="text-slate-400">—</span>}</div>
+          </div>
         </div>
-      ))}
+      )}
     </div>
   );
 }
 
-/** Small "Sub activities (n)" link for a table row; opens the answers in a popup. */
+/** Read-only view of an entry's activity answers and sub activity answers. */
+export function SubAnswersView({ item }) {
+  const main = hasAny(item.activityAnswers) ? item.activityAnswers : null;
+  const list = item.subAnswers || [];
+  if (!main && !list.length) return <p className="text-sm text-slate-500">Nothing answered.</p>;
+  return (
+    <div className="space-y-4">
+      {main && (
+        <div>
+          <div className="mb-1 text-sm font-semibold text-slate-700">Answers</div>
+          <AnswerView a={main} />
+        </div>
+      )}
+      {list.length > 0 && (
+        <div>
+          <div className="mb-1 text-sm font-semibold text-slate-700">Sub activities</div>
+          <div className="space-y-3">
+            {list.map((s) => (
+              <AnswerView key={s.subActivity} title={s.name} a={s} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Small "View answers" link for a table row; opens the answers in a popup. */
 export function SubAnswersLink({ item }) {
   const [open, setOpen] = useState(false);
-  const list = item.subAnswers || [];
-  if (!list.length) return null;
+  if (!hasAny(item.activityAnswers) && !(item.subAnswers || []).length) return null;
   return (
     <>
       <button type="button" className="mt-1 block text-xs text-indigo-600 hover:underline" onClick={() => setOpen(true)}>
-        Sub activities ({list.length})
+        View answers
       </button>
       {open && (
-        <Modal title={`Sub activities: ${item.customActivity || item.activity?.name || ''} – ${item.jamaat?.name || ''}`} onClose={() => setOpen(false)} wide>
-          <SubAnswersView list={list} />
+        <Modal title={`Answers: ${item.customActivity || item.activity?.name || ''} – ${item.jamaat?.name || ''}`} onClose={() => setOpen(false)} wide>
+          <SubAnswersView item={item} />
         </Modal>
       )}
     </>

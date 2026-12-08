@@ -9,7 +9,7 @@ import { isValidId } from '../utils/http.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
 import { audit } from '../utils/audit.js';
-import { readSubAnswers } from '../utils/subActivities.js';
+import { readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
 import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
 import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
 
@@ -197,8 +197,12 @@ export function createEntryRouter(cfg) {
     const sameActivity = act.listed && existing && String(existing.activity) === String(act.listed._id);
     const sub = readSubAnswers(body.subAnswers, act.listed || null, sameActivity ? existing.subAnswers : []);
     if (sub.error) return { error: sub.error };
+    const main = readActivityAnswers(body.activityAnswers, act.listed || null, sameActivity ? existing.activityAnswers : null);
+    if (main.error) return { error: main.error };
 
-    return { doc: { ...data, ...act.fields, subAnswers: sub.subAnswers, jamaat: jamaat._id, jamiat: jamaat.jamiat } };
+    return {
+      doc: { ...data, ...act.fields, activityAnswers: main.activityAnswers, subAnswers: sub.subAnswers, jamaat: jamaat._id, jamiat: jamaat.jamiat },
+    };
   }
 
   /** Saves, turning a unique-index race into the same friendly 409. */

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, download } from '../../api';
 import Alert from '../../components/Alert';
 import Modal from '../../components/Modal';
@@ -94,6 +94,95 @@ function SubActivityEditor({ list, onChange }) {
   );
 }
 
+const newAnswer = (a = {}) => ({ key: nextKey++, _id: a._id, text: a.text || '', description: a.description || '' });
+
+/** Optional answers of the activity itself. Descriptions are seen only by the Super Admin, never by JCs. */
+function AnswerEditor({ list, onChange }) {
+  const update = (key, patch) => onChange(list.map((a) => (a.key === key ? { ...a, ...patch } : a)));
+  // Answer row whose text box should get the cursor (after Enter or "+ Add answer").
+  const [focusKey, setFocusKey] = useState(null);
+  const inputs = useRef({});
+  useEffect(() => {
+    if (focusKey !== null && inputs.current[focusKey]) {
+      inputs.current[focusKey].focus();
+      setFocusKey(null);
+    }
+  }, [focusKey, list]);
+
+  /** Adds an empty answer after `afterKey` (or at the end) and moves the cursor to it. */
+  const addAfter = (afterKey) => {
+    const i = list.findIndex((a) => a.key === afterKey);
+    // Already an empty answer just below: go there instead of adding another one.
+    const next = list[i + 1];
+    if (i >= 0 && next && !next.text.trim()) return setFocusKey(next.key);
+    const row = newAnswer();
+    onChange(i < 0 ? [...list, row] : [...list.slice(0, i + 1), row, ...list.slice(i + 1)]);
+    setFocusKey(row.key);
+  };
+  // Enter (in the answer or its description) opens the next answer instead of saving the form.
+  // Shift+Enter still starts a new line in the description.
+  const onEnter = (key) => (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      addAfter(key);
+    }
+  };
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <div>
+          <div className="text-sm font-medium text-slate-700">Answers (optional)</div>
+          <div className="text-xs text-slate-500">
+            JCs tick one or more. “Other” is always offered. The description is only for you; JCs do not see it.
+          </div>
+        </div>
+        <button type="button" className="btn-secondary whitespace-nowrap" onClick={() => addAfter(null)}>
+          + Add answer
+        </button>
+      </div>
+      {list.length === 0 && <div className="rounded-md border border-dashed border-slate-300 p-3 text-center text-xs text-slate-400">None added</div>}
+      <div className="space-y-2">
+        {list.map((a) => (
+          <div key={a.key} className="flex items-start gap-2">
+            <input
+              ref={(el) => {
+                if (el) inputs.current[a.key] = el;
+                else delete inputs.current[a.key];
+              }}
+              className="input sm:max-w-xs"
+              placeholder="Answer, e.g. Conducted"
+              maxLength={100}
+              value={a.text}
+              onChange={(e) => update(a.key, { text: e.target.value })}
+              onKeyDown={onEnter(a.key)}
+              required
+            />
+            <textarea
+              className="input"
+              rows={1}
+              placeholder="Description (only for Super Admin)"
+              maxLength={2000}
+              value={a.description}
+              onChange={(e) => update(a.key, { description: e.target.value })}
+              onKeyDown={onEnter(a.key)}
+              title="Enter: next answer · Shift+Enter: new line"
+            />
+            <button
+              type="button"
+              className="btn-secondary text-red-600"
+              aria-label="Remove answer"
+              title="Remove (entries that already used it keep it)"
+              onClick={() => onChange(list.filter((x) => x.key !== a.key))}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ActivityForm({ initial, onSaved, onCancel }) {
   const [form, setForm] = useState({
     name: initial?.name || '',
@@ -103,6 +192,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
     isActive: initial?.isActive ?? true,
   });
   const [subs, setSubs] = useState(() => (initial?.subActivities || []).map(newSub));
+  const [answers, setAnswers] = useState(() => (initial?.answers || []).map(newAnswer));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
@@ -120,7 +210,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
     });
     setBusy(true);
     try {
-      const body = { ...form, subActivities };
+      const body = { ...form, answers: answers.map(({ _id, text, description }) => ({ _id, text, description })), subActivities };
       const d = initial ? await api.put(`/activities/${initial._id}`, body) : await api.post('/activities', body);
       onSaved(d.activity);
     } catch (err) {
@@ -160,6 +250,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={form.isActive} onChange={set('isActive')} /> Active
       </label>
+      <AnswerEditor list={answers} onChange={setAnswers} />
       <SubActivityEditor list={subs} onChange={setSubs} />
       <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
         <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
@@ -227,6 +318,7 @@ export default function Activities() {
               <th className="th">Category</th>
               <th className="th text-center">Report</th>
               <th className="th text-center">Follow-up</th>
+              <th className="th">Answers</th>
               <th className="th">Sub activities</th>
               <th className="th">Status</th>
               <th className="th text-right">Actions</th>
@@ -245,6 +337,15 @@ export default function Activities() {
                 </td>
                 <td className="td text-center"><Tick on={a.showInReport} /></td>
                 <td className="td text-center"><Tick on={a.showInFollowUp} /></td>
+                <td className="td text-sm">
+                  {a.answers?.length ? (
+                    <span title={a.answers.map((x) => (x.description ? `${x.text}: ${x.description}` : x.text)).join('\n')}>
+                      {a.answers.map((x) => x.text).join(', ')}
+                    </span>
+                  ) : (
+                    <span className="text-slate-300">—</span>
+                  )}
+                </td>
                 <td className="td text-sm">
                   {a.subActivities?.length ? (
                     <span title={a.subActivities.map((s) => `${s.name}: ${[...s.answers, 'Other'].join(', ')}`).join('\n')}>
@@ -265,7 +366,7 @@ export default function Activities() {
               </tr>
             ))}
             {shown.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={7}>No activities</td></tr>
+              <tr><td className="td py-8 text-center text-slate-400" colSpan={8}>No activities</td></tr>
             )}
           </tbody>
         </table>
@@ -275,19 +376,21 @@ export default function Activities() {
           <BulkUpload
             endpoint="/activities"
             templateName="Activities_upload_format.xlsx"
-            columnsHint="Name | Category | Report | Follow-up | Sub activity | Answers (comma-separated)"
+            columnsHint="Name | Category | Report | Follow-up | Activity answer | Answer description | Sub activity | Answers (comma-separated)"
             notes={[
               'Category: Tibb, Riyadah, Nazafat or Project.',
               'Report and Follow-up: Yes or No (at least one must be Yes).',
-              'Sub activity and Answers are optional. “Other” is always offered, do not add it.',
-              'More sub activities: add more rows with the same Name (Category, Report, Follow-up only on its first row).',
-              'Existing activity: its new sub activities / answers are added; without a sub activity the row is listed at the end.',
+              'Activity answer: one answer of the activity per row; Answer description is only for the Super Admin. Both optional.',
+              'Sub activity and Answers (comma-separated) are optional. “Other” is always offered, do not add it.',
+              'More answers / sub activities: add more rows with the same Name (Category, Report, Follow-up only on its first row).',
+              'Existing activity: its new answers / sub activities are added; a row with nothing new is listed at the end.',
             ]}
             failedColumns={[
               { key: 'name', label: 'Name' },
               { key: 'category', label: 'Category' },
               { key: 'report', label: 'Report' },
               { key: 'followUp', label: 'Follow-up' },
+              { key: 'activityAnswer', label: 'Activity answer' },
               { key: 'subActivity', label: 'Sub activity' },
               { key: 'answers', label: 'Answers' },
             ]}

@@ -6,7 +6,14 @@ import { KINDS } from './entryKinds';
 import { CATEGORIES, groupByCategory, isMovedActivity } from '../categories';
 import { useAuth } from '../auth/AuthContext';
 import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
-import { SubAnswersInput, toAnswerBody, toAnswerState } from '../components/SubActivities';
+import {
+  ActivityAnswersInput,
+  SubAnswersInput,
+  toActivityAnswerBody,
+  toActivityAnswerState,
+  toAnswerBody,
+  toAnswerState,
+} from '../components/SubActivities';
 
 const emptyExtra = (withDate) => (withDate ? { name: '', date: '' } : { name: '' });
 const OTHER = '__other__';
@@ -33,6 +40,7 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
   const isOther = activity === OTHER;
   // Sub activity answers (listed activities only). Saved answers apply only while the same activity is selected.
   const [subState, setSubState] = useState(() => toAnswerState(initial?.subAnswers));
+  const [mainState, setMainState] = useState(() => toActivityAnswerState(initial?.activityAnswers));
   const sameAsSaved = Boolean(initial?.activity?._id) && activity === initial.activity._id;
   const selected = isOther ? null : allActivities.find((a) => a._id === activity);
   // Limited access to the selected Jamiat: only the granted activities / categories.
@@ -82,6 +90,7 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
     const body = {
       jamaat,
       ...(isOther ? { customActivity, customCategory, inPlaceOf: inPlaceOf || null } : { activity }),
+      activityAnswers: isOther ? null : toActivityAnswerBody(mainState),
       subAnswers: isOther ? [] : toAnswerBody(subState),
       [cfg.dateField]: date,
       ...texts,
@@ -140,7 +149,9 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
             onChange={(e) => {
               setActivity(e.target.value);
               // Answers belong to one activity; going back to the saved activity restores its saved answers.
-              setSubState(initial?.activity?._id && e.target.value === initial.activity._id ? toAnswerState(initial.subAnswers) : {});
+              const back = initial?.activity?._id && e.target.value === initial.activity._id;
+              setSubState(back ? toAnswerState(initial.subAnswers) : {});
+              setMainState(toActivityAnswerState(back ? initial.activityAnswers : null));
             }}
             required
           >
@@ -189,6 +200,15 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
             listed activity, e.g. Walkathon instead of ITNC.
           </p>
         </div>
+      )}
+
+      {selected && (
+        <ActivityAnswersInput
+          activity={selected}
+          saved={sameAsSaved ? initial.activityAnswers : null}
+          value={mainState}
+          onChange={setMainState}
+        />
       )}
 
       {selected && (

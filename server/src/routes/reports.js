@@ -1,7 +1,7 @@
 import Report from '../models/Report.js';
 import { createEntryRouter, readExtras } from './entryRouter.js';
 import { entryCategory } from '../models/entryActivity.js';
-import { subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
+import { activityAnswersText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
 import { parseDateOnly, todayString, formatDate } from '../utils/dates.js';
 
 export function readPayload(body) {
@@ -36,6 +36,7 @@ export const reportSnapshot = (d) => ({
   Category: entryCategory(d),
   'New Activity': d.customActivity ? 'Yes' : 'No',
   'In Place Of': d.inPlaceOf?.name || '',
+  'Activity Answers': activityAnswersText(d.activityAnswers),
   'Sub Activities': subAnswersText(d.subAnswers, ' | '),
   'Conducted Date': formatDate(d.conductedDate),
   Remarks: d.remarks || '',
@@ -57,6 +58,7 @@ export default createEntryRouter({
     { header: 'New Activity?', key: 'isNew', width: 13 },
     { header: 'In Place Of', key: 'inPlaceOf', width: 22 },
     { header: 'Conducted Date', key: 'date', width: 15 },
+    { header: 'Activity Answers', key: 'activityAnswers', width: 35 },
     { header: 'Sub Activities', key: 'subAnswers', width: 45 },
     { header: 'Extra Activities', key: 'extras', width: 40 },
     { header: 'Remarks', key: 'remarks', width: 40 },
@@ -68,6 +70,7 @@ export default createEntryRouter({
     activity: d.customActivity || d.activity?.name,
     isNew: d.customActivity ? 'Yes' : '',
     inPlaceOf: d.inPlaceOf?.name || '',
+    activityAnswers: activityAnswersText(d.activityAnswers),
     subAnswers: subAnswersRichText(d.subAnswers),
     date: formatDate(d.conductedDate),
     extras: extrasText(d, '\n'),
