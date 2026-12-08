@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import Activity, { CATEGORIES } from '../models/Activity.js';
 import { requireRole } from '../middleware/auth.js';
@@ -31,7 +32,13 @@ router.get('/', async (req, res) => {
   if (req.user.role !== ROLES.SUPER_ADMIN || req.query.active === 'true') filter.isActive = true;
   const activities = await Activity.find(filter).sort({ name: 1 }).lean();
   // Answer descriptions are for the Super Admin only.
-  if (req.user.role !== ROLES.SUPER_ADMIN) for (const a of activities) a.answers = publicAnswers(a.answers);
+  if (req.user.role !== ROLES.SUPER_ADMIN) {
+    for (const a of activities) {
+      a.answers = publicAnswers(a.answers);
+      delete a.dashboardToken;
+      delete a.dashboardEnabled;
+    }
+  }
   res.json({ activities, categories: CATEGORIES });
 });
 
@@ -109,6 +116,33 @@ router.put('/:id', adminOnly, async (req, res) => {
   } catch (e) {
     duplicate(res, e);
   }
+});
+
+// ---------- Public dashboard link ----------
+// action: 'new' = make a new link (the old one stops working) and turn it on; 'on' / 'off' = turn the link on / off.
+router.post('/:id/dashboard', adminOnly, async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Activity not found' });
+  const action = req.body?.action;
+  if (!['new', 'on', 'off'].includes(action)) return res.status(400).json({ message: 'Invalid action' });
+  const before = await Activity.findById(req.params.id).lean();
+  if (!before) return res.status(404).json({ message: 'Activity not found' });
+  if (action === 'on' && !before.dashboardToken) return res.status(400).json({ message: 'Make a link first' });
+
+  const set =
+    action === 'new'
+      ? { dashboardToken: crypto.randomBytes(24).toString('base64url'), dashboardEnabled: true }
+      : { dashboardEnabled: action === 'on' };
+  const activity = await Activity.findByIdAndUpdate(before._id, set, { new: true }).lean();
+  const what = { new: before.dashboardToken ? 'Made a new dashboard link (old link stopped)' : 'Made a dashboard link', on: 'Turned ON the dashboard link', off: 'Turned OFF the dashboard link' }[action];
+  await audit(req, {
+    action: 'UPDATE',
+    entity: 'Activity',
+    entityId: activity._id,
+    summary: `${what} for activity ${activity.name}`,
+    before: { 'Dashboard link': before.dashboardToken ? (before.dashboardEnabled ? 'On' : 'Off') : 'None' },
+    after: { 'Dashboard link': activity.dashboardEnabled ? 'On' : 'Off' },
+  });
+  res.json({ activity });
 });
 
 // ---------- Bulk upload (Excel): Name | Category | Report | Follow-up | Sub activity | Answers ----------

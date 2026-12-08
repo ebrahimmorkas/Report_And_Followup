@@ -43,7 +43,8 @@ export const reportSnapshot = (d) => ({
   'Extra Activities': extrasText(d, ', '),
 });
 
-export default createEntryRouter({
+/** Report settings, also used by the public activity dashboard's Excel downloads. */
+export const reportConfig = {
   Model: Report,
   title: 'Report',
   activityFlag: 'showInReport',
@@ -78,4 +79,6 @@ export default createEntryRouter({
     createdBy: d.createdBy?.name,
     createdAt: formatDate(d.createdAt),
   }),
-});
+};
+
+export default createEntryRouter(reportConfig);

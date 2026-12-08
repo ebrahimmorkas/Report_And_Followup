@@ -260,12 +260,85 @@ function ActivityForm({ initial, onSaved, onCancel }) {
   );
 }
 
+/** Public dashboard link of one activity: copy / open, turn on or off, or make a new link. */
+function DashboardLink({ activity, onChanged }) {
+  const [a, setA] = useState(activity);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [confirmNew, setConfirmNew] = useState(false);
+  const url = a.dashboardToken ? `${window.location.origin}/dashboard/${a.dashboardToken}` : '';
+
+  const act = async (action) => {
+    setError('');
+    setBusy(true);
+    try {
+      const d = await api.post(`/activities/${a._id}/dashboard`, { action });
+      setA(d.activity);
+      setConfirmNew(false);
+      setCopied(false);
+      onChanged();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      setError('Could not copy. Select the link and copy it.');
+    }
+  };
+
+  return (
+    <div className="space-y-4 text-sm">
+      <Alert>{error}</Alert>
+      <p className="text-slate-600">
+        Anyone with this link can see the dashboard of <b>{a.name}</b> (counts of each answer, Jamiat-wise table and
+        Excel downloads) without logging in. Answer descriptions are shown there.
+      </p>
+      {!a.dashboardToken ? (
+        <button className="btn-primary" disabled={busy} onClick={() => act('new')}>Make dashboard link</button>
+      ) : (
+        <>
+          <div className="flex gap-2">
+            <input className="input font-mono text-xs" readOnly value={url} onFocus={(e) => e.target.select()} />
+            <button className="btn-secondary whitespace-nowrap" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+            <a className="btn-secondary whitespace-nowrap" href={url} target="_blank" rel="noreferrer">Open</a>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className={`badge ${a.dashboardEnabled ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-500'}`}>
+              Link is {a.dashboardEnabled ? 'ON' : 'OFF'}
+            </span>
+            <button className="btn-secondary" disabled={busy} onClick={() => act(a.dashboardEnabled ? 'off' : 'on')}>
+              Turn {a.dashboardEnabled ? 'OFF' : 'ON'}
+            </button>
+            {!confirmNew ? (
+              <button className="btn-secondary" disabled={busy} onClick={() => setConfirmNew(true)}>Make new link</button>
+            ) : (
+              <span className="flex items-center gap-2">
+                <span className="text-amber-700">The old link will stop working.</span>
+                <button className="btn-primary" disabled={busy} onClick={() => act('new')}>Yes, make new link</button>
+                <button className="btn-secondary" onClick={() => setConfirmNew(false)}>Cancel</button>
+              </span>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 const Tick = ({ on }) => (on ? <span className="font-bold text-green-600">✓</span> : <span className="text-slate-300">—</span>);
 
 export default function Activities() {
   const [activities, setActivities] = useState([]);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
+  const [dashboardFor, setDashboardFor] = useState(null);
   const [category, setCategory] = useState('');
   const order = (a) => (CATEGORIES.includes(a.category) ? CATEGORIES.indexOf(a.category) : 99);
   const shown = activities
@@ -361,6 +434,9 @@ export default function Activities() {
                   </span>
                 </td>
                 <td className="td text-right">
+                  <button className="mr-3 text-indigo-600 hover:underline" onClick={() => setDashboardFor(a)}>
+                    Dashboard{a.dashboardToken && a.dashboardEnabled ? ' ●' : ''}
+                  </button>
                   <button className="text-indigo-600 hover:underline" onClick={() => setEditing(a)}>Edit</button>
                 </td>
               </tr>
@@ -371,6 +447,12 @@ export default function Activities() {
           </tbody>
         </table>
       </div>
+      {dashboardFor && (
+        <Modal title={`Dashboard link: ${dashboardFor.name}`} onClose={() => setDashboardFor(null)} wide>
+          <DashboardLink activity={dashboardFor} onChanged={load} />
+        </Modal>
+      )}
+
       {editing === 'bulk' && (
         <Modal title="Bulk upload activities (Excel)" onClose={() => setEditing(null)} wide>
           <BulkUpload

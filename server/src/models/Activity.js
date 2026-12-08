@@ -29,10 +29,15 @@ const activitySchema = new mongoose.Schema(
     // Follow-up ticked OFF while Report stays ON. Cleared when Report is ticked OFF or Follow-up ticked ON again.
     // Follow-ups of such activities appear only in the JC's "Ready for Report" list.
     movedToReportAt: { type: Date, default: null },
+    // Public dashboard link (no login): /dashboard/<token>. A new token makes the old link stop working;
+    // dashboardEnabled = false turns the link off.
+    dashboardToken: { type: String, default: null },
+    dashboardEnabled: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
 
 activitySchema.index({ name: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
+activitySchema.index({ dashboardToken: 1 }, { unique: true, partialFilterExpression: { dashboardToken: { $type: 'string' } } });
 
 export default mongoose.model('Activity', activitySchema);

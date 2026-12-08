@@ -10,6 +10,7 @@ import Users from './pages/admin/Users';
 import Activities from './pages/admin/Activities';
 import Masters from './pages/admin/Masters';
 import AuditLog from './pages/admin/AuditLog';
+import PublicDashboard from './pages/PublicDashboard';
 
 function RequireAuth({ children, adminOnly }) {
   const { user, loading, isAdmin } = useAuth();
@@ -24,6 +25,8 @@ export default function App() {
 
   return (
     <Routes>
+      {/* Public activity dashboard: no login, opened from the link the Super Admin shares. */}
+      <Route path="/dashboard/:token" element={<PublicDashboard />} />
       <Route path="/login" element={!loading && user ? <Navigate to="/" replace /> : <Login />} />
       <Route
         element={

@@ -46,7 +46,8 @@ export const followUpSnapshot = (d) => ({
   'Extra Activities': d.extraActivities.map((e) => e.name).join(', '),
 });
 
-export default createEntryRouter({
+/** Report settings, also used by the public activity dashboard's Excel downloads. */
+export const followUpConfig = {
   Model: FollowUp,
   title: 'Follow-up',
   activityFlag: 'showInFollowUp',
@@ -83,4 +84,6 @@ export default createEntryRouter({
     createdBy: d.createdBy?.name,
     createdAt: formatDate(d.createdAt),
   }),
-});
+};
+
+export default createEntryRouter(followUpConfig);

@@ -13,7 +13,8 @@ import { readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
 import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
 import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
 
-const POPULATE = [
+export const ENTRY_POPULATE = [
+
   { path: 'jamiat', select: 'name' },
   { path: 'jamaat', select: 'name' },
   { path: 'activity', select: 'name category' },
@@ -22,6 +23,7 @@ const POPULATE = [
   { path: 'updatedBy', select: 'name mobile' },
   { path: 'deletedBy', select: 'name mobile' },
 ];
+const POPULATE = ENTRY_POPULATE;
 
 const SORTS = {
   jamiat: (dir) => ({ jamiatName: dir, jamaatName: 1 }),
@@ -29,6 +31,118 @@ const SORTS = {
 };
 
 const sheetSafe = (name) => name.replace(/[\\/?*[\]:]/g, '-').slice(0, 31) || 'Sheet';
+
+/**
+ * Builds the Excel export of entries (Super Admin export and the public activity dashboard).
+ * layout=all: one sheet per Jamiat, every Jamaat listed (empty ones as blank rows).
+ * layout=filled-sheets: one sheet per Jamiat, only Jamiats / Jamaats that have entries.
+ * layout=filled-single: one sheet, only entries, with a Jamiat column, sorted Jamiat -> Jamaat.
+ * `items` must be populated with ENTRY_POPULATE. `jamiat` / `jamaat` = ids the export is limited to.
+ */
+export async function buildEntriesWorkbook(cfg, items, { layout = 'all', jamiat = '', jamaat = '' } = {}) {
+  const withEntries = new Set(items.map((i) => String(i.jamiat?._id)));
+  const jamaatsWithEntries = new Set(items.map((i) => String(i.jamaat?._id)));
+  const filledOnly = layout !== 'all';
+
+  // Jamiats: the filtered one, or every active Jamiat (+ inactive ones that have entries).
+  // Filled layouts: only Jamiats that have entries.
+  const jamiats = (
+    await Jamiat.find(jamiat ? { _id: jamiat } : {}).sort({ name: 1 }).lean()
+  ).filter((j) =>
+    filledOnly ? withEntries.has(String(j._id)) : jamiat || j.isActive || withEntries.has(String(j._id))
+  );
+
+  const jamaatFilter = { jamiat: { $in: jamiats.map((j) => j._id) } };
+  if (jamaat) jamaatFilter._id = jamaat;
+  const jamaats = (await Jamaat.find(jamaatFilter).sort({ name: 1 }).lean()).filter((j) =>
+    filledOnly ? jamaatsWithEntries.has(String(j._id)) : jamaat || j.isActive || jamaatsWithEntries.has(String(j._id))
+  );
+
+  const byJamaat = new Map();
+  for (const it of items) {
+    const k = String(it.jamaat?._id);
+    if (!byJamaat.has(k)) byJamaat.set(k, []);
+    byJamaat.get(k).push(it);
+  }
+
+  // Activity dropdown values: listed activities for this tab + new activities used in entries.
+  const listed = await Activity.find({ [cfg.activityFlag]: true }).sort({ name: 1 }).lean();
+  const custom = await cfg.Model.distinct('customActivity', { ...NOT_DELETED, customActivity: { $nin: ['', null] } });
+  const activityNames = [...new Set([...listed.map((a) => a.name), ...custom.sort((a, b) => a.localeCompare(b))])];
+
+  const wb = new ExcelJS.Workbook();
+  const usedNames = new Set();
+  const entryRow = (e, jamaatName) => ({ ...cfg.toRow(e), category: entryCategory(e), jamaat: jamaatName });
+
+  /** Adds a sheet with header, filters, and Category / Activity dropdowns. */
+  const addSheet = (title, columns, rows) => {
+    let name = sheetSafe(title);
+    for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = sheetSafe(`${title.slice(0, 27)} (${n})`);
+    usedNames.add(name.toLowerCase());
+
+    const ws = wb.addWorksheet(name);
+    ws.columns = columns;
+    ws.getRow(1).font = { bold: true };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    rows.forEach((r) => ws.addRow(r));
+    ws.eachRow((row) => (row.alignment = { vertical: 'top', wrapText: true }));
+    // Excel filter arrows on the header (e.g. filter Category = Tibb).
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(ws.rowCount, 1), column: columns.length } };
+
+    const colLetter = (key) => String.fromCharCode(65 + columns.findIndex((c) => c.key === key));
+    const actCol = colLetter('activity');
+    const catCol = colLetter('category');
+    const lastRow = Math.max(ws.rowCount, 1) + 200;
+
+    ws.dataValidations.add(`${catCol}2:${catCol}${lastRow}`, {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`"${CATEGORIES.join(',')}"`],
+      showErrorMessage: true,
+      errorTitle: 'Category',
+      error: `Choose ${CATEGORIES.join(', ')}`,
+    });
+
+    if (activityNames.length) {
+      // Dropdown on the Activity column (with room to add rows). Other values are allowed after a warning.
+      ws.dataValidations.add(`${actCol}2:${actCol}${lastRow}`, {
+        type: 'list',
+        allowBlank: true,
+        formulae: [`Lists!$A$1:$A$${activityNames.length}`],
+        showErrorMessage: true,
+        errorStyle: 'warning',
+        errorTitle: 'Activity',
+        error: 'This activity is not in the list. Keep it anyway?',
+      });
+    }
+  };
+
+  if (layout === 'filled-single') {
+    const rows = [];
+    for (const jamiat of jamiats) {
+      for (const jm of jamaats.filter((j) => String(j.jamiat) === String(jamiat._id))) {
+        for (const e of byJamaat.get(String(jm._id)) || []) rows.push({ jamiat: jamiat.name, ...entryRow(e, jm.name) });
+      }
+    }
+    addSheet(cfg.exportName, [{ header: 'Jamiat', key: 'jamiat', width: 24 }, ...cfg.columns], rows);
+  } else {
+    for (const jamiat of jamiats) {
+      const rows = [];
+      for (const jm of jamaats.filter((j) => String(j.jamiat) === String(jamiat._id))) {
+        const entries = byJamaat.get(String(jm._id)) || [];
+        if (entries.length === 0) rows.push({ jamaat: jm.name });
+        else entries.forEach((e) => rows.push(entryRow(e, jm.name)));
+      }
+      addSheet(jamiat.name, cfg.columns, rows);
+    }
+    // Nothing to export (filled layouts with no entries): an empty sheet with the headers.
+    if (!jamiats.length) addSheet(cfg.exportName, cfg.columns, []);
+  }
+
+  const lists = wb.addWorksheet('Lists', { state: 'hidden' });
+  activityNames.forEach((n, i) => (lists.getCell(`A${i + 1}`).value = n));
+  return wb;
+}
 
 /**
  * Builds a CRUD + export router shared by Report and Follow-up.
@@ -404,107 +518,7 @@ export function createEntryRouter(cfg) {
     if (!filter) return res.status(400).json({ message: 'Invalid filters' });
 
     const items = await cfg.Model.find(filter).sort({ [cfg.dateField]: 1, createdAt: 1 }).populate(POPULATE).lean();
-    const withEntries = new Set(items.map((i) => String(i.jamiat?._id)));
-    const jamaatsWithEntries = new Set(items.map((i) => String(i.jamaat?._id)));
-    const filledOnly = layout !== 'all';
-
-    // Jamiats: the filtered one, or every active Jamiat (+ inactive ones that have entries).
-    // Filled layouts: only Jamiats that have entries.
-    const jamiats = (
-      await Jamiat.find(req.query.jamiat ? { _id: req.query.jamiat } : {}).sort({ name: 1 }).lean()
-    ).filter((j) =>
-      filledOnly ? withEntries.has(String(j._id)) : req.query.jamiat || j.isActive || withEntries.has(String(j._id))
-    );
-
-    const jamaatFilter = { jamiat: { $in: jamiats.map((j) => j._id) } };
-    if (req.query.jamaat) jamaatFilter._id = req.query.jamaat;
-    const jamaats = (await Jamaat.find(jamaatFilter).sort({ name: 1 }).lean()).filter((j) =>
-      filledOnly ? jamaatsWithEntries.has(String(j._id)) : req.query.jamaat || j.isActive || jamaatsWithEntries.has(String(j._id))
-    );
-
-    const byJamaat = new Map();
-    for (const it of items) {
-      const k = String(it.jamaat?._id);
-      if (!byJamaat.has(k)) byJamaat.set(k, []);
-      byJamaat.get(k).push(it);
-    }
-
-    // Activity dropdown values: listed activities for this tab + new activities used in entries.
-    const listed = await Activity.find({ [cfg.activityFlag]: true }).sort({ name: 1 }).lean();
-    const custom = await cfg.Model.distinct('customActivity', { ...NOT_DELETED, customActivity: { $nin: ['', null] } });
-    const activityNames = [...new Set([...listed.map((a) => a.name), ...custom.sort((a, b) => a.localeCompare(b))])];
-
-    const wb = new ExcelJS.Workbook();
-    const usedNames = new Set();
-    const entryRow = (e, jamaatName) => ({ ...cfg.toRow(e), category: entryCategory(e), jamaat: jamaatName });
-
-    /** Adds a sheet with header, filters, and Category / Activity dropdowns. */
-    const addSheet = (title, columns, rows) => {
-      let name = sheetSafe(title);
-      for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = sheetSafe(`${title.slice(0, 27)} (${n})`);
-      usedNames.add(name.toLowerCase());
-
-      const ws = wb.addWorksheet(name);
-      ws.columns = columns;
-      ws.getRow(1).font = { bold: true };
-      ws.views = [{ state: 'frozen', ySplit: 1 }];
-      rows.forEach((r) => ws.addRow(r));
-      ws.eachRow((row) => (row.alignment = { vertical: 'top', wrapText: true }));
-      // Excel filter arrows on the header (e.g. filter Category = Tibb).
-      ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(ws.rowCount, 1), column: columns.length } };
-
-      const colLetter = (key) => String.fromCharCode(65 + columns.findIndex((c) => c.key === key));
-      const actCol = colLetter('activity');
-      const catCol = colLetter('category');
-      const lastRow = Math.max(ws.rowCount, 1) + 200;
-
-      ws.dataValidations.add(`${catCol}2:${catCol}${lastRow}`, {
-        type: 'list',
-        allowBlank: true,
-        formulae: [`"${CATEGORIES.join(',')}"`],
-        showErrorMessage: true,
-        errorTitle: 'Category',
-        error: `Choose ${CATEGORIES.join(', ')}`,
-      });
-
-      if (activityNames.length) {
-        // Dropdown on the Activity column (with room to add rows). Other values are allowed after a warning.
-        ws.dataValidations.add(`${actCol}2:${actCol}${lastRow}`, {
-          type: 'list',
-          allowBlank: true,
-          formulae: [`Lists!$A$1:$A$${activityNames.length}`],
-          showErrorMessage: true,
-          errorStyle: 'warning',
-          errorTitle: 'Activity',
-          error: 'This activity is not in the list. Keep it anyway?',
-        });
-      }
-    };
-
-    if (layout === 'filled-single') {
-      const rows = [];
-      for (const jamiat of jamiats) {
-        for (const jm of jamaats.filter((j) => String(j.jamiat) === String(jamiat._id))) {
-          for (const e of byJamaat.get(String(jm._id)) || []) rows.push({ jamiat: jamiat.name, ...entryRow(e, jm.name) });
-        }
-      }
-      addSheet(cfg.exportName, [{ header: 'Jamiat', key: 'jamiat', width: 24 }, ...cfg.columns], rows);
-    } else {
-      for (const jamiat of jamiats) {
-        const rows = [];
-        for (const jm of jamaats.filter((j) => String(j.jamiat) === String(jamiat._id))) {
-          const entries = byJamaat.get(String(jm._id)) || [];
-          if (entries.length === 0) rows.push({ jamaat: jm.name });
-          else entries.forEach((e) => rows.push(entryRow(e, jm.name)));
-        }
-        addSheet(jamiat.name, cfg.columns, rows);
-      }
-      // Nothing to export (filled layouts with no entries): an empty sheet with the headers.
-      if (!jamiats.length) addSheet(cfg.exportName, cfg.columns, []);
-    }
-
-    const lists = wb.addWorksheet('Lists', { state: 'hidden' });
-    activityNames.forEach((n, i) => (lists.getCell(`A${i + 1}`).value = n));
+    const wb = await buildEntriesWorkbook(cfg, items, { layout, jamiat: req.query.jamiat, jamaat: req.query.jamaat });
 
     const stamp = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

@@ -30,3 +30,10 @@ export const KINDS = {
     exportName: 'Follow_Up.xlsx',
   },
 };
+
+/** Excel export arrangements (Super Admin export and the public activity dashboard). */
+export const EXPORT_LAYOUTS = [
+  { value: 'all', label: 'All Jamiats and Jamaats, separate sheets', hint: 'One sheet per Jamiat, every Jamaat listed (also those without data).' },
+  { value: 'filled-sheets', label: 'Only Jamaats with data, separate sheets', hint: 'One sheet per Jamiat that has data, listing only Jamaats that have data.' },
+  { value: 'filled-single', label: 'Only Jamaats with data, single sheet', hint: 'All data in one sheet with a Jamiat column, grouped Jamiat-wise.' },
+];

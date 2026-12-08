@@ -17,6 +17,7 @@ import reportRoutes from './routes/reports.js';
 import followUpRoutes from './routes/followups.js';
 import readyForReportRoutes from './routes/readyForReport.js';
 import hifzRoutes from './routes/hifz.js';
+import dashboardRoutes from './routes/dashboard.js';
 import Report from './models/Report.js';
 import FollowUp from './models/FollowUp.js';
 import AuditLog from './models/AuditLog.js';
@@ -73,6 +74,8 @@ app.use('/api/followups', requireAuth, followUpRoutes);
 app.use('/api/ready-for-report', requireAuth, requireRole(ROLES.JC), readyForReportRoutes);
 app.use('/api/hifz', requireAuth, hifzRoutes);
 app.use('/api/audit', requireAuth, requireRole(ROLES.SUPER_ADMIN), auditRoutes);
+// Public activity dashboard: no login, only a secret link the Super Admin shares.
+app.use('/api/public/dashboard', dashboardRoutes);
 app.use('/api', (req, res) => res.status(404).json({ message: 'Not found' }));
 
 // In production, serve the built React app.

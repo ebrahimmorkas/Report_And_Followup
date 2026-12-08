@@ -6,16 +6,10 @@ import Alert from '../components/Alert';
 import Modal from '../components/Modal';
 import { SubAnswersLink } from '../components/SubActivities';
 import EntryForm from './EntryForm';
-import { KINDS } from './entryKinds';
+import { EXPORT_LAYOUTS, KINDS } from './entryKinds';
 import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory, isMovedActivity } from '../categories';
 import { activityAllowed, allowedInJamiat, hasAccess, jamiatIdsFor } from '../access';
 import { useLive } from '../live';
-
-const EXPORT_LAYOUTS = [
-  { value: 'all', label: 'All Jamiats and Jamaats, separate sheets', hint: 'One sheet per Jamiat, every Jamaat listed (also those without data).' },
-  { value: 'filled-sheets', label: 'Only Jamaats with data, separate sheets', hint: 'One sheet per Jamiat that has data, listing only Jamaats that have data.' },
-  { value: 'filled-single', label: 'Only Jamaats with data, single sheet', hint: 'All data in one sheet with a Jamiat column, grouped Jamiat-wise.' },
-];
 
 const emptyFilters = { jamiat: '', jamaat: '', category: '', activity: '', from: '', to: '' };
 
