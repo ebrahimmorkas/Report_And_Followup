@@ -8,7 +8,8 @@ import Report from '../models/Report.js';
 import FollowUp from '../models/FollowUp.js';
 import { NOT_DELETED } from '../models/entryActivity.js';
 import { isValidId } from '../utils/http.js';
-import { formatDate } from '../utils/dates.js';
+import { formatDate, todayString } from '../utils/dates.js';
+import { ROLES } from '../models/User.js';
 import { buildEntriesWorkbook, ENTRY_POPULATE } from './entryRouter.js';
 import { reportConfig } from './reports.js';
 import { followUpConfig } from './followups.js';
@@ -283,6 +284,89 @@ router.get('/:token/not-ticked', async (req, res) => {
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(ws.rowCount, 4), column: 3 } };
   const name = answer ? `Not_ticked_${safeName(label)}` : 'Not_filled';
   await sendWorkbook(res, wb, `${safeName(ctx.activity.name)}_${ctx.mod.cfg.exportName}_${name}`);
+});
+
+// ---------- Excel: today's work of each JC ----------
+/**
+ * Records last saved today (app timezone) are credited to whoever saved them last: the last editor,
+ * or the creator if never edited. Records last saved by a Super Admin are left out.
+ * One row per JC: the Jamiats of those records, a count per chosen answer (records that ticked it),
+ * and Total = the sum of the chosen answer columns.
+ */
+router.get('/:token/jc-work', async (req, res) => {
+  const ctx = await load(req, res);
+  if (!ctx) return;
+  let chosen = [];
+  try {
+    chosen = JSON.parse(typeof req.query.answers === 'string' ? req.query.answers : '[]');
+  } catch {
+    chosen = null;
+  }
+  if (!Array.isArray(chosen) || !chosen.length || chosen.length > 100 || chosen.some((a) => typeof a !== 'string' || !a)) {
+    return res.status(400).json({ message: 'Choose at least one answer' });
+  }
+  chosen = [...new Set(chosen)];
+
+  const timeZone = process.env.APP_TIMEZONE || 'Asia/Kolkata';
+  const today = todayString();
+  const dayOf = (d) => new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(d));
+  const entries = await ctx.mod.Model.find({
+    ...NOT_DELETED,
+    jamaat: { $in: ctx.jamaats.map((j) => j._id) },
+    $or: [{ activity: ctx.activity._id }, { inPlaceOf: ctx.activity._id }],
+    updatedAt: { $gte: new Date(Date.now() - 48 * 3600 * 1000) }, // narrowed to "today" below
+  })
+    .select('jamiat activityAnswers createdBy updatedBy updatedAt')
+    .populate('createdBy', 'name role')
+    .populate('updatedBy', 'name role')
+    .lean();
+
+  const jamiatName = new Map(ctx.jamiats.map((j) => [String(j._id), j.name]));
+  const ticked = (e, a) => (a === OTHER ? Boolean(e.activityAnswers?.other) : (e.activityAnswers?.answers || []).includes(a));
+  const byJc = new Map();
+  for (const e of entries) {
+    if (dayOf(e.updatedAt) !== today) continue;
+    const by = e.updatedBy || e.createdBy;
+    if (!by || by.role !== ROLES.JC) continue;
+    const k = String(by._id);
+    if (!byJc.has(k)) byJc.set(k, { name: by.name || 'Unknown', jamiats: new Set(), counts: chosen.map(() => 0) });
+    const row = byJc.get(k);
+    row.jamiats.add(jamiatName.get(String(e.jamiat)) || '');
+    chosen.forEach((a, i) => {
+      if (ticked(e, a)) row.counts[i] += 1;
+    });
+  }
+
+  const cmp = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' });
+  const rows = [...byJc.values()].sort((a, b) => cmp(a.name, b.name));
+  const labels = chosen.map((a) => (a === OTHER ? 'Other' : a));
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('JC Work');
+  ws.addRow([`${ctx.mod.title}: ${ctx.activity.name} – JC work on ${formatDate(new Date(`${today}T00:00:00Z`))}`]).font = { bold: true, size: 12 };
+  ws.addRow(['Records last saved today, credited to the JC who saved them last. Records last saved by a Super Admin are not included.']);
+  ws.addRow([]);
+  const head = ws.addRow(['JC Name', 'Jamiats', ...labels, 'Total']);
+  head.font = { bold: true };
+  head.alignment = { vertical: 'middle', wrapText: true };
+  const sums = chosen.map(() => 0);
+  for (const r of rows) {
+    const total = r.counts.reduce((x, y) => x + y, 0);
+    r.counts.forEach((c, i) => (sums[i] += c));
+    const row = ws.addRow([r.name, [...r.jamiats].filter(Boolean).sort(cmp).join(', '), ...r.counts, total]);
+    row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
+  }
+  if (!rows.length) ws.addRow(['No JC has saved a record of this activity today.']);
+  else {
+    const totalRow = ws.addRow(['Total', '', ...sums, sums.reduce((x, y) => x + y, 0)]);
+    totalRow.font = { bold: true };
+    totalRow.eachCell((c) => (c.border = { top: { style: 'thin' } }));
+  }
+  ws.getColumn(1).width = 26;
+  ws.getColumn(2).width = 45;
+  labels.forEach((_, i) => (ws.getColumn(3 + i).width = 18));
+  ws.getColumn(3 + labels.length).width = 12;
+  ws.views = [{ state: 'frozen', ySplit: 4 }];
+  await sendWorkbook(res, wb, `${safeName(ctx.activity.name)}_${ctx.mod.cfg.exportName}_JC_Work`);
 });
 
 export default router;

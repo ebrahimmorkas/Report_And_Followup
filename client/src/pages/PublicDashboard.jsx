@@ -117,6 +117,71 @@ function ExportModal({ target, onClose, onDownload }) {
   );
 }
 
+const UsersIcon = (p) => (
+  <Icon {...p} d={['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'M22 21v-2a4 4 0 0 0-3-3.9', 'M16 3.1a4 4 0 0 1 0 7.8']} />
+);
+
+/** Tick the answers to count, then download each JC's work for today. */
+function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
+  const options = [...section.answers.map((a, i) => ({ value: a.text, label: a.text, color: seriesColor(i) })), { value: OTHER, label: 'Other', color: OTHER_COLOR }];
+  const [picked, setPicked] = useState(() => new Set(options.map((o) => o.value)));
+  const toggle = (v) =>
+    setPicked((cur) => {
+      const next = new Set(cur);
+      if (next.has(v)) next.delete(v);
+      else next.add(v);
+      return next;
+    });
+  const all = picked.size === options.length;
+  return (
+    <Modal title={`Download JC Work – ${section.title}`} onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <p className="text-slate-600">
+          One row per JC with the Jamiats they updated today{jamiatName ? ` (only ${jamiatName})` : ''} and how many records ticked each answer
+          you choose. Records are credited to whoever saved them last; Super Admin edits are left out. <b>Total</b> adds up the chosen answer
+          columns.
+        </p>
+        <div className="flex items-center justify-between">
+          <span className="font-medium text-slate-800">Answers to include</span>
+          <button
+            type="button"
+            className="text-xs font-medium text-indigo-600 hover:underline"
+            onClick={() => setPicked(all ? new Set() : new Set(options.map((o) => o.value)))}
+          >
+            {all ? 'Clear all' : 'Select all'}
+          </button>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {options.map((o) => (
+            <label
+              key={o.value}
+              className={`flex cursor-pointer items-center gap-2.5 rounded-lg border p-2.5 transition ${
+                picked.has(o.value) ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <input type="checkbox" checked={picked.has(o.value)} onChange={() => toggle(o.value)} />
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: o.color }} />
+              <span className="text-slate-800">{o.label}</span>
+            </label>
+          ))}
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+          {!picked.size && <span className="mr-auto text-xs text-red-600">Tick at least one answer</span>}
+          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button
+            type="button"
+            className="btn-primary inline-flex items-center gap-1.5"
+            disabled={!picked.size}
+            onClick={() => onDownload(options.filter((o) => picked.has(o.value)).map((o) => o.value))}
+          >
+            <DownloadIcon /> Download
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 /** Jamaats that ticked "Other", with their Description and Issues. */
 function OtherModal({ token, section, jamiat, jamiatName, onClose, onDownload }) {
   const [items, setItems] = useState(null);
@@ -467,7 +532,7 @@ function DrillTable({ token, section, answers, updatedAt, onOther }) {
   );
 }
 
-function Section({ token, updatedAt, section, total, onExport, onNotTicked, onOther }) {
+function Section({ token, updatedAt, section, total, onExport, onNotTicked, onOther, onJcWork }) {
   const answers = section.answers.map((a, i) => ({ ...a, color: seriesColor(i), count: section.answerCounts[a.text] ?? 0 }));
   return (
     <section className="mt-10">
@@ -478,7 +543,14 @@ function Section({ token, updatedAt, section, total, onExport, onNotTicked, onOt
             {section.filled} of {total} Jamaats filled · {section.notFilled} not filled
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={onJcWork}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-sm font-medium text-indigo-700 shadow-sm transition hover:bg-indigo-50"
+          >
+            <UsersIcon className="h-4 w-4" /> Download JC Work
+          </button>
           <div className="w-48">
             <Meter value={section.filled} total={total} color="#4f46e5" className="h-2.5" />
           </div>
@@ -615,6 +687,7 @@ export default function PublicDashboard() {
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(null); // { section, module, answer, label }
   const [other, setOther] = useState(null); // { section, jamiatId?, jamiatName? }
+  const [jcWork, setJcWork] = useState(null); // section
   const base = `/public/dashboard/${token}`;
 
   const load = useCallback(async () => {
@@ -750,6 +823,7 @@ export default function PublicDashboard() {
             onExport={(answer, label) => exportAnswer(s, answer, label)}
             onNotTicked={(answer) => notTicked(s, answer)}
             onOther={(row) => setOther({ section: s, jamiatId: row?._id || '', jamiatName: row?.name || '' })}
+            onJcWork={() => setJcWork(s)}
           />
         ))}
 
@@ -764,6 +838,18 @@ export default function PublicDashboard() {
             const t = exporting;
             setExporting(null);
             download(`${base}/export${qs({ module: t.module, answer: t.answer, layout, jamiat: t.jamiat })}`, 'Dashboard.xlsx').catch(fail);
+          }}
+        />
+      )}
+      {jcWork && (
+        <JcWorkModal
+          section={jcWork}
+          jamiatName={jamiatName}
+          onClose={() => setJcWork(null)}
+          onDownload={(answers) => {
+            const s = jcWork;
+            setJcWork(null);
+            download(`${base}/jc-work${qs({ module: s.module, answers: JSON.stringify(answers), jamiat })}`, 'JC_Work.xlsx').catch(fail);
           }}
         />
       )}
