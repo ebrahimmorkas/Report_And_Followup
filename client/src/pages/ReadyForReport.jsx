@@ -7,6 +7,7 @@ import Modal from '../components/Modal';
 import { CATEGORY_STYLE, entryCategory } from '../categories';
 import { hasAccess } from '../access';
 import { useLive } from '../live';
+import { SubAnswersInput, SubAnswersLink, toAnswerBody } from '../components/SubActivities';
 
 /** Tells the sidebar to refresh its "Ready for Report" count. */
 export const notifyReadyChanged = () => window.dispatchEvent(new Event('ready:changed'));
@@ -38,6 +39,8 @@ function MoveForm({ item, onSaved, onCancel }) {
   const today = todayInput();
   const [date, setDate] = useState(toInputDate(item.plannedDate));
   const [remarks, setRemarks] = useState('');
+  // Sub activity answers start empty: the JC answers them for the report.
+  const [subState, setSubState] = useState({});
   const [extras, setExtras] = useState(item.extraActivities.map((e) => ({ name: e.name, date: '' })));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -51,7 +54,7 @@ function MoveForm({ item, onSaved, onCancel }) {
     setError('');
     setBusy(true);
     try {
-      await api.post(`/ready-for-report/${item._id}`, { conductedDate: date, remarks, extraActivities: extras });
+      await api.post(`/ready-for-report/${item._id}`, { conductedDate: date, remarks, extraActivities: extras, subAnswers: toAnswerBody(subState) });
       onSaved();
     } catch (err) {
       setError(err.message);
@@ -80,6 +83,10 @@ function MoveForm({ item, onSaved, onCancel }) {
           </p>
         )}
       </div>
+
+      {!item.customActivity && item.activity?.subActivities?.length > 0 && (
+        <SubAnswersInput subActivities={item.activity.subActivities} value={subState} onChange={setSubState} />
+      )}
 
       <div>
         <label className="label">Remarks</label>
@@ -202,7 +209,10 @@ export default function ReadyForReport() {
                   <tr key={item._id} className="hover:bg-slate-50">
                     <td className="td">{item.jamiat?.name}</td>
                     <td className="td font-medium">{item.jamaat?.name}</td>
-                    <td className="td"><ActivityCell item={item} /></td>
+                    <td className="td">
+                      <ActivityCell item={item} />
+                      <SubAnswersLink item={item} />
+                    </td>
                     <td className="td whitespace-nowrap">
                       {fmtDate(item.plannedDate)}
                       {upcoming && <div className="text-xs text-amber-600">upcoming</div>}

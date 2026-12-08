@@ -5,6 +5,7 @@ import { ROLES } from '../models/User.js';
 import { isValidId } from '../utils/http.js';
 import { audit } from '../utils/audit.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook, yesNo as yesNoCell } from '../utils/bulkExcel.js';
+import { answerError, cleanAnswers, MAX_SUB_ACTIVITIES, OTHER_ANSWER, readSubActivityDefs, subActivityDefsText } from '../utils/subActivities.js';
 
 const router = Router();
 const adminOnly = requireRole(ROLES.SUPER_ADMIN);
@@ -30,11 +31,17 @@ function readBody(body = {}) {
   if (!showInReport && !showInFollowUp) return { error: 'Select Report, Follow-up, or both' };
   const data = { name, category: body.category, showInReport, showInFollowUp };
   if (typeof body.isActive === 'boolean') data.isActive = body.isActive;
+  // Optional sub activities with their answers (left unchanged when not sent).
+  if (body.subActivities !== undefined) {
+    const { subActivities, error } = readSubActivityDefs(body.subActivities);
+    if (error) return { error };
+    data.subActivities = subActivities;
+  }
   return { data };
 }
 
 const yesNo = (v) => (v ? 'Yes' : 'No');
-const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive) });
+const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), 'Sub Activities': subActivityDefsText(a.subActivities) });
 
 function duplicate(res, e) {
   if (e.code === 11000) return res.status(409).json({ message: 'An activity with this name already exists' });
@@ -85,16 +92,22 @@ router.put('/:id', adminOnly, async (req, res) => {
   }
 });
 
-// ---------- Bulk upload (Excel): Name | Category | Report | Follow-up ----------
+// ---------- Bulk upload (Excel): Name | Category | Report | Follow-up | Sub activity | Answers ----------
 // Bad rows never stop the upload; they are returned at the end with the reason.
+// Sub activity / Answers are optional. More rows with the same Name add more sub activities to that activity;
+// for an activity that already exists, only new sub activities / answers are added.
 
 const ACTIVITY_COLUMNS = {
   name: ['Name', 'Activity', 'Activity Name'],
   category: ['Category'],
   report: ['Report', 'Show in Report'],
   followUp: ['Follow-up', 'Follow up', 'Followup', 'Show in Follow-up'],
+  subActivity: ['Sub activity', 'Sub-activity', 'Subactivity'],
+  answers: ['Answers', 'Answers (comma-separated)', 'Answer'],
 };
-const ACTIVITY_HEADERS = ['Name', 'Category', 'Report', 'Follow-up'];
+const OPTIONAL_COLUMNS = ['subActivity', 'answers'];
+const ACTIVITY_HEADERS = ['Name', 'Category', 'Report', 'Follow-up', 'Sub activity', 'Answers (comma-separated)'];
+const ACTIVITY_WIDTHS = [36, 14, 10, 12, 28, 50];
 const ACTIVITY_DROPDOWNS = [
   { col: 'B', list: `"${CATEGORIES.join(',')}"`, error: `Choose ${CATEGORIES.join(', ')}` },
   { col: 'C', list: '"Yes,No"', error: 'Choose Yes or No' },
@@ -109,13 +122,13 @@ export function buildActivityTemplate() {
   return buildWorkbook({
     sheetName: 'Activities',
     headers: ACTIVITY_HEADERS,
-    widths: [36, 14, 10, 12],
+    widths: ACTIVITY_WIDTHS,
     validations: ACTIVITY_DROPDOWNS,
     extra: [
       {
         name: 'Example & Instructions',
-        widths: [36, 14, 10, 12],
-        boldRows: [1, 3, 11],
+        widths: ACTIVITY_WIDTHS,
+        boldRows: [1, 3, 14],
         rows: [
           ['EXAMPLE (fill your activities in the "Activities" sheet, not here)'],
           [],
@@ -123,16 +136,23 @@ export function buildActivityTemplate() {
           ['Marathon', 'Riyadah', 'Yes', 'Yes'],
           ['Cleanliness Drive', 'Nazafat', 'Yes', 'No'],
           ['Community Kitchen Project', 'Project', 'No', 'Yes'],
-          ['Eye Camp', 'Tibb', 'No', 'Yes'],
-          ['World Diabetes Day', 'Tibb', 'Yes', 'Yes'],
+          ['Eye Camp', 'Tibb', 'No', 'Yes', 'Eye test', 'Normal, Needs glasses, Referred to doctor'],
+          ['Eye Camp', '', '', '', 'Glasses given', 'Yes, No'],
+          ['World Diabetes Day', 'Tibb', 'Yes', 'Yes', 'Sugar test', 'Normal, High, Low'],
+          ['World Diabetes Day', '', '', '', 'Awareness talk', 'Done, Not done'],
+          [],
           [],
           [],
           ['RULES'],
-          ['Name: activity name (required, must not already exist).'],
+          ['Name: activity name (required on every row).'],
           [`Category: ${CATEGORIES.join(', ')}.`],
           ['Report: Yes = shown in the Report tab, No = not shown.'],
           ['Follow-up: Yes = shown in the Follow-up tab, No = not shown.'],
           ['At least one of Report / Follow-up must be Yes.'],
+          ['Sub activity and Answers are optional. Answers are separated by commas.'],
+          [`"${OTHER_ANSWER}" is always offered to the JC as an answer, so do not add it.`],
+          ['For more sub activities of the same activity, add more rows with the same Name; Category, Report and Follow-up are needed only on its first row.'],
+          ['If the activity already exists, its new sub activities / answers are added (nothing else changes). An existing activity without a sub activity is listed as failed.'],
           ['Only the first sheet ("Activities") is uploaded. Rows with mistakes are skipped and listed after upload.'],
         ],
       },
@@ -144,12 +164,29 @@ router.get('/bulk/template', adminOnly, async (req, res) => {
   sendWorkbook(res, await buildActivityTemplate(), 'Activities_upload_format.xlsx');
 });
 
+/** Adds a sub activity (or its missing answers) to a list. Returns { list, added } or { error }. */
+function mergeSub(list, name, answers) {
+  const next = list.map((s) => ({ ...s, answers: [...s.answers] }));
+  const sub = next.find((s) => s.name.toLowerCase() === name.toLowerCase());
+  if (!sub) {
+    if (next.length >= MAX_SUB_ACTIVITIES) return { error: `At most ${MAX_SUB_ACTIVITIES} sub activities per activity` };
+    next.push({ name, answers });
+    return { list: next, added: answers.length ? `sub activity ${name} (${answers.join(', ')})` : `sub activity ${name}` };
+  }
+  const missing = answers.filter((a) => !sub.answers.some((x) => x.toLowerCase() === a.toLowerCase()));
+  if (!missing.length) return { error: 'This sub activity and its answers already exist (nothing added)' };
+  sub.answers.push(...missing);
+  const err = answerError(sub.answers, sub.name);
+  if (err) return { error: err };
+  return { list: next, added: `answers ${missing.join(', ')} to ${sub.name}` };
+}
+
 router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
-  const { rows, error } = await readUpload(req.body, ACTIVITY_COLUMNS);
+  const { rows, error } = await readUpload(req.body, ACTIVITY_COLUMNS, OPTIONAL_COLUMNS);
   if (error) return res.status(400).json({ message: error });
 
-  const existing = new Set((await Activity.find().select('name').lean()).map((a) => a.name.toLowerCase()));
-  const seen = new Map(); // lowercase name -> row number in this file
+  const byName = new Map((await Activity.find().lean()).map((a) => [a.name.toLowerCase(), a]));
+  const seen = new Map(); // lowercase name -> row that created the activity in this file
   const created = [];
   const failed = [];
 
@@ -159,8 +196,37 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     if (!name) { fail('Name is missing'); continue; }
     if (name.length > 100) { fail('Name is too long (max 100 characters)'); continue; }
     const key = name.toLowerCase();
-    if (seen.has(key)) { fail(`Same activity as row ${seen.get(key)}`); continue; }
-    if (existing.has(key)) { fail('This activity already exists'); continue; }
+
+    const subName = values.subActivity.replace(/\s+/g, ' ').trim();
+    const answers = cleanAnswers(values.answers.split(','));
+    if (!subName && values.answers) { fail('Answers are given but Sub activity is missing'); continue; }
+    if (subName.length > 100) { fail('Sub activity name is too long (max 100 characters)'); continue; }
+    const ansErr = subName && answerError(answers, subName);
+    if (ansErr) { fail(ansErr); continue; }
+
+    const current = byName.get(key);
+    if (current) {
+      // Existing activity (in the database, or created by an earlier row of this file): add the sub activity.
+      if (!subName) { fail(seen.has(key) ? `Same activity as row ${seen.get(key)}` : 'This activity already exists'); continue; }
+      const merged = mergeSub(current.subActivities || [], subName, answers);
+      if (merged.error) { fail(merged.error); continue; }
+      try {
+        const activity = await Activity.findByIdAndUpdate(current._id, { subActivities: merged.list }, { new: true, runValidators: true }).lean();
+        await audit(req, {
+          action: 'UPDATE',
+          entity: 'Activity',
+          entityId: activity._id,
+          summary: `Added ${merged.added} to activity ${activity.name} (Excel upload)`,
+          before: snap(current),
+          after: snap(activity),
+        });
+        byName.set(key, activity);
+        created.push({ row: rowNumber, name: activity.name, category: activity.category, report: yesNo(activity.showInReport), followUp: yesNo(activity.showInFollowUp), subActivity: subName, answers: answers.join(', ') });
+      } catch {
+        fail('Could not save this row');
+      }
+      continue;
+    }
 
     const category = CATEGORIES.find((c) => c.toLowerCase() === values.category.toLowerCase());
     if (!category) { fail(values.category ? `Unknown category "${values.category}" (use ${CATEGORIES.join(', ')})` : 'Category is missing'); continue; }
@@ -172,11 +238,12 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     if (!showInReport && !showInFollowUp) { fail('Report or Follow-up (or both) must be Yes'); continue; }
 
     try {
-      const activity = await Activity.create({ name, category, showInReport, showInFollowUp });
-      existing.add(key);
+      const subActivities = subName ? [{ name: subName, answers }] : [];
+      const activity = await Activity.create({ name, category, showInReport, showInFollowUp, subActivities });
+      byName.set(key, activity.toObject());
       seen.set(key, rowNumber);
       await audit(req, { action: 'CREATE', entity: 'Activity', entityId: activity._id, summary: `Added activity ${name} (Excel upload)`, after: snap(activity) });
-      created.push({ row: rowNumber, name, category, report: yesNo(showInReport), followUp: yesNo(showInFollowUp) });
+      created.push({ row: rowNumber, name, category, report: yesNo(showInReport), followUp: yesNo(showInFollowUp), subActivity: subName, answers: answers.join(', ') });
     } catch (e) {
       fail(e.code === 11000 ? 'This activity already exists' : 'Could not save this row');
     }
@@ -186,8 +253,8 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     ? (await buildWorkbook({
         sheetName: 'Activities',
         headers: [...ACTIVITY_HEADERS, 'Error'],
-        widths: [36, 14, 10, 12, 50],
-        rows: failed.map((f) => [f.name, f.category, f.report, f.followUp, `Row ${f.row}: ${f.reason}`]),
+        widths: [...ACTIVITY_WIDTHS, 50],
+        rows: failed.map((f) => [f.name, f.category, f.report, f.followUp, f.subActivity, f.answers, `Row ${f.row}: ${f.reason}`]),
         validations: ACTIVITY_DROPDOWNS,
       })).toString('base64')
     : null;

@@ -4,6 +4,8 @@ import FollowUp from '../models/FollowUp.js';
 import Report from '../models/Report.js';
 import Jamaat from '../models/Jamaat.js';
 import Jamiat from '../models/Jamiat.js';
+import Activity from '../models/Activity.js';
+import { readSubAnswers } from '../utils/subActivities.js';
 import { activityLabel, NOT_DELETED } from '../models/entryActivity.js';
 import { isValidId } from '../utils/http.js';
 import { formatDate } from '../utils/dates.js';
@@ -26,7 +28,8 @@ const router = Router();
 const POPULATE = [
   { path: 'jamiat', select: 'name' },
   { path: 'jamaat', select: 'name' },
-  { path: 'activity', select: 'name category' },
+  // subActivities: the move form asks the sub activity answers afresh (they start empty).
+  { path: 'activity', select: 'name category subActivities' },
   { path: 'inPlaceOf', select: 'name category' },
   { path: 'createdBy', select: 'name mobile' },
 ];
@@ -107,6 +110,11 @@ router.post('/:id', async (req, res) => {
     return res.status(400).json({ message: future ? 'The event is not completed yet. Report only after the event is completed (conducted date cannot be in the future).' : error });
   }
 
+  // Sub activity answers of the listed activity (new "Other" activities have none).
+  const listed = followUp.activity ? await Activity.findById(followUp.activity).lean() : null;
+  const sub = readSubAnswers(req.body?.subAnswers, listed);
+  if (sub.error) return res.status(400).json({ message: sub.error });
+
   if (!(await Jamaat.exists({ _id: followUp.jamaat, isActive: true }))) return res.status(400).json({ message: 'Jamaat not found or inactive' });
   if (!(await Jamiat.exists({ _id: followUp.jamiat, isActive: true }))) return res.status(400).json({ message: 'This Jamiat is inactive' });
 
@@ -127,6 +135,7 @@ router.post('/:id', async (req, res) => {
     customActivity: followUp.customActivity,
     customCategory: followUp.customCategory,
     inPlaceOf: followUp.inPlaceOf,
+    subAnswers: sub.subAnswers,
     activityKey,
     createdBy: req.user._id,
   };

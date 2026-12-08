@@ -21,6 +21,19 @@ export const activityFields = {
   // Category picked by the JC for a new activity (listed activities carry their own category).
   customCategory: { type: String, default: '' },
   activityKey: { type: String },
+  // Answers to the activity's sub activities (listed activities only). Name and answers are stored as text,
+  // so entries keep them even if the Super Admin later renames or removes a sub activity / answer.
+  subAnswers: [
+    {
+      _id: false,
+      subActivity: { type: ObjectId },
+      name: { type: String, trim: true },
+      answers: [{ type: String, trim: true }],
+      other: { type: Boolean, default: false },
+      otherDescription: { type: String, trim: true, default: '' },
+      otherIssues: { type: String, trim: true, default: '' },
+    },
+  ],
   // Soft delete: entries are never removed from the database.
   isDeleted: { type: Boolean, default: false, index: true },
   deletedAt: { type: Date, default: null },

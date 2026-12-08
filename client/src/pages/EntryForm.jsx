@@ -6,6 +6,7 @@ import { KINDS } from './entryKinds';
 import { CATEGORIES, groupByCategory, isMovedActivity } from '../categories';
 import { useAuth } from '../auth/AuthContext';
 import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
+import { SubAnswersInput, toAnswerBody, toAnswerState } from '../components/SubActivities';
 
 const emptyExtra = (withDate) => (withDate ? { name: '', date: '' } : { name: '' });
 const OTHER = '__other__';
@@ -30,6 +31,10 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
   const [date, setDate] = useState(toInputDate(initial?.[cfg.dateField]));
   const [texts, setTexts] = useState(Object.fromEntries(cfg.textFields.map((f) => [f.key, initial?.[f.key] || ''])));
   const isOther = activity === OTHER;
+  // Sub activity answers (listed activities only). Saved answers apply only while the same activity is selected.
+  const [subState, setSubState] = useState(() => toAnswerState(initial?.subAnswers));
+  const sameAsSaved = Boolean(initial?.activity?._id) && activity === initial.activity._id;
+  const selected = isOther ? null : allActivities.find((a) => a._id === activity);
   // Limited access to the selected Jamiat: only the granted activities / categories.
   const allowed = allowedInJamiat(user, cfg.activityType, perm, jamiat);
   // Moved activities are not offered (their entries come from "Ready for Report"), except the one already
@@ -77,6 +82,7 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
     const body = {
       jamaat,
       ...(isOther ? { customActivity, customCategory, inPlaceOf: inPlaceOf || null } : { activity }),
+      subAnswers: isOther ? [] : toAnswerBody(subState),
       [cfg.dateField]: date,
       ...texts,
       extraActivities: extras,
@@ -128,7 +134,16 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
         </div>
         <div>
           <label className="label">Activity *</label>
-          <select className="input" value={activity} onChange={(e) => setActivity(e.target.value)} required>
+          <select
+            className="input"
+            value={activity}
+            onChange={(e) => {
+              setActivity(e.target.value);
+              // Answers belong to one activity; going back to the saved activity restores its saved answers.
+              setSubState(initial?.activity?._id && e.target.value === initial.activity._id ? toAnswerState(initial.subAnswers) : {});
+            }}
+            required
+          >
             <option value="">Select Activity</option>
             {options}
             <option value={OTHER}>+ Other (not in list)</option>
@@ -174,6 +189,15 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
             listed activity, e.g. Walkathon instead of ITNC.
           </p>
         </div>
+      )}
+
+      {selected && (
+        <SubAnswersInput
+          subActivities={selected.subActivities}
+          saved={sameAsSaved ? initial.subAnswers || [] : []}
+          value={subState}
+          onChange={setSubState}
+        />
       )}
 
       <div className={`grid gap-4 ${cfg.textFields.length > 1 ? 'sm:grid-cols-2' : ''}`}>

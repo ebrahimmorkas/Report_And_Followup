@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useActivities, useJamaats, useJamiats } from '../hooks';
 import Alert from '../components/Alert';
 import Modal from '../components/Modal';
+import { SubAnswersLink } from '../components/SubActivities';
 import EntryForm from './EntryForm';
 import { KINDS } from './entryKinds';
 import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory, isMovedActivity } from '../categories';
@@ -419,6 +420,7 @@ export default function EntriesPage({ kind }) {
                         <span className={`badge ${CATEGORY_STYLE[entryCategory(item)] || ''}`}>{entryCategory(item)}</span>
                       </div>
                     )}
+                    <SubAnswersLink item={item} />
                   </td>
                   <td className="td whitespace-nowrap">{fmtDate(item[cfg.dateField])}</td>
                   <td className="td">

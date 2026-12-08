@@ -6,6 +6,94 @@ import BulkUpload from '../../components/BulkUpload';
 import { CATEGORIES, CATEGORY_STYLE } from '../../categories';
 import { useLive } from '../../live';
 
+let nextKey = 1;
+const newSub = (s = {}) => ({ key: nextKey++, _id: s._id, name: s.name || '', answers: [...(s.answers || [])], draft: '' });
+
+/** Optional sub activities, each with its own answers. "Other" is always added for the JC automatically. */
+function SubActivityEditor({ list, onChange }) {
+  const update = (key, patch) => onChange(list.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+  const addAnswer = (s) => {
+    const a = s.draft.trim().replace(/\s+/g, ' ');
+    if (!a) return;
+    const dup = a.toLowerCase() === 'other' || s.answers.some((x) => x.toLowerCase() === a.toLowerCase());
+    update(s.key, { answers: dup ? s.answers : [...s.answers, a], draft: '' });
+  };
+
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <div>
+          <div className="text-sm font-medium text-slate-700">Sub activities (optional)</div>
+          <div className="text-xs text-slate-500">JCs tick one or more answers. “Other” is always offered and lets them write a description and issues.</div>
+        </div>
+        <button type="button" className="btn-secondary whitespace-nowrap" onClick={() => onChange([...list, newSub()])}>
+          + Add sub activity
+        </button>
+      </div>
+      {list.length === 0 && <div className="rounded-md border border-dashed border-slate-300 p-3 text-center text-xs text-slate-400">None added</div>}
+      <div className="space-y-3">
+        {list.map((s) => (
+          <div key={s.key} className="rounded-md border border-slate-200 p-3">
+            <div className="flex gap-2">
+              <input
+                className="input"
+                placeholder="Sub activity name, e.g. Eye test"
+                maxLength={100}
+                value={s.name}
+                onChange={(e) => update(s.key, { name: e.target.value })}
+                required
+              />
+              <button
+                type="button"
+                className="btn-secondary text-red-600"
+                aria-label="Remove sub activity"
+                title="Remove (entries that already used it keep their answers)"
+                onClick={() => onChange(list.filter((x) => x.key !== s.key))}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              {s.answers.map((a) => (
+                <span key={a} className="badge flex items-center gap-1 bg-indigo-50 text-indigo-700">
+                  {a}
+                  <button
+                    type="button"
+                    className="text-indigo-400 hover:text-red-600"
+                    aria-label={`Remove ${a}`}
+                    onClick={() => update(s.key, { answers: s.answers.filter((x) => x !== a) })}
+                  >
+                    ✕
+                  </button>
+                </span>
+              ))}
+              <span className="badge bg-slate-100 text-slate-500" title="Always offered">Other</span>
+            </div>
+            <div className="mt-2 flex gap-2">
+              <input
+                className="input"
+                placeholder="Type an answer and press Enter"
+                maxLength={100}
+                value={s.draft}
+                onChange={(e) => update(s.key, { draft: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addAnswer(s);
+                  }
+                }}
+              />
+              <button type="button" className="btn-secondary whitespace-nowrap" onClick={() => addAnswer(s)}>
+                Add answer
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ActivityForm({ initial, onSaved, onCancel }) {
   const [form, setForm] = useState({
     name: initial?.name || '',
@@ -14,6 +102,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
     showInFollowUp: initial?.showInFollowUp ?? false,
     isActive: initial?.isActive ?? true,
   });
+  const [subs, setSubs] = useState(() => (initial?.subActivities || []).map(newSub));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
@@ -23,9 +112,16 @@ function ActivityForm({ initial, onSaved, onCancel }) {
     setError('');
     if (!form.category) return setError('Select a category');
     if (!form.showInReport && !form.showInFollowUp) return setError('Select Report, Follow-up, or both');
+    // An answer typed but not yet added is included too.
+    const subActivities = subs.map((s) => {
+      const draft = s.draft.trim();
+      const extra = draft && draft.toLowerCase() !== 'other' && !s.answers.some((x) => x.toLowerCase() === draft.toLowerCase());
+      return { _id: s._id, name: s.name, answers: extra ? [...s.answers, draft] : s.answers };
+    });
     setBusy(true);
     try {
-      const d = initial ? await api.put(`/activities/${initial._id}`, form) : await api.post('/activities', form);
+      const body = { ...form, subActivities };
+      const d = initial ? await api.put(`/activities/${initial._id}`, body) : await api.post('/activities', body);
       onSaved(d.activity);
     } catch (err) {
       setError(err.message);
@@ -64,6 +160,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={form.isActive} onChange={set('isActive')} /> Active
       </label>
+      <SubActivityEditor list={subs} onChange={setSubs} />
       <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
         <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
         <button className="btn-primary" disabled={busy}>{busy ? 'Saving…' : initial ? 'Update' : 'Create'}</button>
@@ -130,6 +227,7 @@ export default function Activities() {
               <th className="th">Category</th>
               <th className="th text-center">Report</th>
               <th className="th text-center">Follow-up</th>
+              <th className="th">Sub activities</th>
               <th className="th">Status</th>
               <th className="th text-right">Actions</th>
             </tr>
@@ -147,6 +245,15 @@ export default function Activities() {
                 </td>
                 <td className="td text-center"><Tick on={a.showInReport} /></td>
                 <td className="td text-center"><Tick on={a.showInFollowUp} /></td>
+                <td className="td text-sm">
+                  {a.subActivities?.length ? (
+                    <span title={a.subActivities.map((s) => `${s.name}: ${[...s.answers, 'Other'].join(', ')}`).join('\n')}>
+                      {a.subActivities.map((s) => s.name).join(', ')}
+                    </span>
+                  ) : (
+                    <span className="text-slate-300">—</span>
+                  )}
+                </td>
                 <td className="td">
                   <span className={`badge ${a.isActive ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-500'}`}>
                     {a.isActive ? 'Active' : 'Inactive'}
@@ -158,7 +265,7 @@ export default function Activities() {
               </tr>
             ))}
             {shown.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={6}>No activities</td></tr>
+              <tr><td className="td py-8 text-center text-slate-400" colSpan={7}>No activities</td></tr>
             )}
           </tbody>
         </table>
@@ -168,17 +275,21 @@ export default function Activities() {
           <BulkUpload
             endpoint="/activities"
             templateName="Activities_upload_format.xlsx"
-            columnsHint="Name | Category | Report | Follow-up"
+            columnsHint="Name | Category | Report | Follow-up | Sub activity | Answers (comma-separated)"
             notes={[
               'Category: Tibb, Riyadah, Nazafat or Project.',
               'Report and Follow-up: Yes or No (at least one must be Yes).',
-              'Activities that already exist are not added again and are listed at the end.',
+              'Sub activity and Answers are optional. “Other” is always offered, do not add it.',
+              'More sub activities: add more rows with the same Name (Category, Report, Follow-up only on its first row).',
+              'Existing activity: its new sub activities / answers are added; without a sub activity the row is listed at the end.',
             ]}
             failedColumns={[
               { key: 'name', label: 'Name' },
               { key: 'category', label: 'Category' },
               { key: 'report', label: 'Report' },
               { key: 'followUp', label: 'Follow-up' },
+              { key: 'subActivity', label: 'Sub activity' },
+              { key: 'answers', label: 'Answers' },
             ]}
             onDone={load}
           />
@@ -186,7 +297,7 @@ export default function Activities() {
       )}
 
       {editing && editing !== 'bulk' && (
-        <Modal title={editing === 'new' ? 'Add Activity' : 'Edit Activity'} onClose={() => setEditing(null)}>
+        <Modal title={editing === 'new' ? 'Add Activity' : 'Edit Activity'} onClose={() => setEditing(null)} wide>
           <ActivityForm
             initial={editing === 'new' ? null : editing}
             onCancel={() => setEditing(null)}

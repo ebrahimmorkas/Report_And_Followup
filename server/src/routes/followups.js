@@ -1,6 +1,7 @@
 import FollowUp from '../models/FollowUp.js';
 import { createEntryRouter, readExtras } from './entryRouter.js';
 import { entryCategory } from '../models/entryActivity.js';
+import { subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 
 function readText(body, key, label) {
@@ -37,6 +38,7 @@ export const followUpSnapshot = (d) => ({
   Category: entryCategory(d),
   'New Activity': d.customActivity ? 'Yes' : 'No',
   'In Place Of': d.inPlaceOf?.name || '',
+  'Sub Activities': subAnswersText(d.subAnswers, ' | '),
   'Planned Date': formatDate(d.plannedDate),
   Description: d.description || '',
   Issues: d.issues || '',
@@ -58,6 +60,7 @@ export default createEntryRouter({
     { header: 'New Activity?', key: 'isNew', width: 13 },
     { header: 'In Place Of', key: 'inPlaceOf', width: 22 },
     { header: 'Planned Date', key: 'date', width: 15 },
+    { header: 'Sub Activities', key: 'subAnswers', width: 45 },
     { header: 'Description', key: 'description', width: 40 },
     { header: 'Issues', key: 'issues', width: 40 },
     { header: 'Extra Activities', key: 'extras', width: 40 },
@@ -69,6 +72,7 @@ export default createEntryRouter({
     activity: d.customActivity || d.activity?.name,
     isNew: d.customActivity ? 'Yes' : '',
     inPlaceOf: d.inPlaceOf?.name || '',
+    subAnswers: subAnswersRichText(d.subAnswers),
     date: formatDate(d.plannedDate),
     issues: d.issues,
     description: d.description,

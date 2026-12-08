@@ -25,9 +25,10 @@ const norm = (s) => s.toLowerCase().replace(/[^a-z]/g, '');
 /**
  * Reads the first sheet of an uploaded workbook.
  * Columns are found by their header text (any order); `columns` maps key -> accepted header names.
+ * Keys listed in `optional` may be missing from the file (their value is then '').
  * Returns { rows: [{ rowNumber, values: {key: text} }] } or { error }.
  */
-export async function readUpload(buffer, columns) {
+export async function readUpload(buffer, columns, optional = []) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) return { error: 'Choose an Excel (.xlsx) file to upload' };
   const wb = new ExcelJS.Workbook();
   try {
@@ -49,13 +50,13 @@ export async function readUpload(buffer, columns) {
         if (!found[key] && names.some((n) => norm(n) === h)) found[key] = col;
       }
     });
-    if (Object.keys(found).length === Object.keys(columns).length) {
+    if (Object.keys(columns).every((key) => found[key] || optional.includes(key))) {
       headerRow = r;
       colOf = found;
     }
   }
   if (!headerRow) {
-    const expected = Object.values(columns).map((n) => n[0]).join(', ');
+    const expected = Object.entries(columns).filter(([key]) => !optional.includes(key)).map(([, n]) => n[0]).join(', ');
     return { error: `Header row not found. The first row must have these columns: ${expected}` };
   }
 
@@ -63,7 +64,7 @@ export async function readUpload(buffer, columns) {
   for (let r = headerRow + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
     const values = {};
-    for (const [key, col] of Object.entries(colOf)) values[key] = cellText(row.getCell(col).value);
+    for (const key of Object.keys(columns)) values[key] = colOf[key] ? cellText(row.getCell(colOf[key]).value) : '';
     if (Object.values(values).every((v) => v === '')) continue; // blank line
     rows.push({ rowNumber: r, values });
   }

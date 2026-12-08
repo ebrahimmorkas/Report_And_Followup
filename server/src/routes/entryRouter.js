@@ -9,6 +9,7 @@ import { isValidId } from '../utils/http.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
 import { audit } from '../utils/audit.js';
+import { readSubAnswers } from '../utils/subActivities.js';
 import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
 import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
 
@@ -108,7 +109,10 @@ export function createEntryRouter(cfg) {
       if (!isValidId(body.activity)) return { error: 'Select an Activity' };
       const activity = await findListedActivity(body.activity);
       if (!activity) return { error: 'Activity not found or not available here' };
-      return { fields: { activity: activity._id, customActivity: '', customCategory: '', inPlaceOf: null, activityKey: `a:${activity._id}` } };
+      return {
+        listed: activity,
+        fields: { activity: activity._id, customActivity: '', customCategory: '', inPlaceOf: null, activityKey: `a:${activity._id}` },
+      };
     }
 
     if (custom.length > 100) return { error: 'New activity name is too long (max 100 characters)' };
@@ -188,7 +192,13 @@ export function createEntryRouter(cfg) {
     const dup = await findDuplicate(jamaat._id, act.fields.activityKey, excludeId);
     if (dup) return { status: 409, error: duplicateMessage(dup) };
 
-    return { doc: { ...data, ...act.fields, jamaat: jamaat._id, jamiat: jamaat.jamiat } };
+    // Sub activity answers (listed activities only). Answers saved earlier on this entry stay allowed
+    // even if the Super Admin has since removed that sub activity / answer.
+    const sameActivity = act.listed && existing && String(existing.activity) === String(act.listed._id);
+    const sub = readSubAnswers(body.subAnswers, act.listed || null, sameActivity ? existing.subAnswers : []);
+    if (sub.error) return { error: sub.error };
+
+    return { doc: { ...data, ...act.fields, subAnswers: sub.subAnswers, jamaat: jamaat._id, jamiat: jamaat.jamiat } };
   }
 
   /** Saves, turning a unique-index race into the same friendly 409. */

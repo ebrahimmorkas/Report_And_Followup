@@ -1,0 +1,142 @@
+import { isValidId } from './http.js';
+
+/**
+ * Sub activities (optional) of an activity, each with its own list of answers.
+ * "Other" is always offered as an extra answer; it is never stored in the answer list.
+ * Picking Other on an entry shows a Description and an Issues box for that sub activity.
+ */
+export const OTHER_ANSWER = 'Other';
+export const MAX_SUB_ACTIVITIES = 50;
+export const MAX_ANSWERS = 50;
+
+const clean = (s) => (typeof s === 'string' ? s.trim().replace(/\s+/g, ' ') : '');
+const lower = (s) => s.toLowerCase();
+
+/** Answers of one sub activity: trimmed, no blanks, no duplicates, never "Other". */
+export function cleanAnswers(list) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    const a = clean(raw);
+    if (!a || lower(a) === lower(OTHER_ANSWER) || seen.has(lower(a))) continue;
+    seen.add(lower(a));
+    out.push(a);
+  }
+  return out;
+}
+
+export function answerError(answers, name) {
+  if (answers.length > MAX_ANSWERS) return `Sub activity "${name}": at most ${MAX_ANSWERS} answers`;
+  const long = answers.find((a) => a.length > 100);
+  if (long) return `Sub activity "${name}": answer "${long.slice(0, 30)}…" is too long (max 100 characters)`;
+  return null;
+}
+
+/**
+ * Validates the Super Admin's sub activity list for an activity.
+ * Each item: { _id?, name, answers: string[] }. An existing _id is kept so renaming keeps its identity.
+ */
+export function readSubActivityDefs(raw) {
+  if (raw === undefined || raw === null) return { subActivities: [] };
+  if (!Array.isArray(raw)) return { error: 'Invalid sub activities' };
+  if (raw.length > MAX_SUB_ACTIVITIES) return { error: `At most ${MAX_SUB_ACTIVITIES} sub activities` };
+  const names = new Set();
+  const subActivities = [];
+  for (const [i, item] of raw.entries()) {
+    const name = clean(item?.name);
+    if (!name) return { error: `Sub activity #${i + 1}: name is required` };
+    if (name.length > 100) return { error: `Sub activity "${name.slice(0, 30)}…": name is too long (max 100 characters)` };
+    if (names.has(lower(name))) return { error: `Sub activity "${name}" is listed twice` };
+    names.add(lower(name));
+    if (item.answers !== undefined && !Array.isArray(item.answers)) return { error: `Sub activity "${name}": invalid answers` };
+    const answers = cleanAnswers(item.answers || []);
+    const err = answerError(answers, name);
+    if (err) return { error: err };
+    const sub = { name, answers };
+    if (item._id && isValidId(item._id)) sub._id = item._id;
+    subActivities.push(sub);
+  }
+  return { subActivities };
+}
+
+/** "BP check: Normal, High; Sugar: (Other only)" for the audit log. */
+export const subActivityDefsText = (subs = []) =>
+  subs.map((s) => `${s.name}: ${s.answers.length ? s.answers.join(', ') : '(Other only)'}`).join('; ');
+
+/**
+ * Validates a JC's sub activity answers for an entry of `activity` (a listed activity, or null for a
+ * new "Other" activity, which has no sub activities).
+ * `previous` = the entry's saved answers for the same activity: sub activities / answers the Super Admin
+ * removed later stay allowed there, so old entries keep them.
+ * Body item: { subActivity: id, answers: string[], other: bool, otherDescription, otherIssues }.
+ * Only sub activities with at least one answer ticked are stored.
+ */
+export function readSubAnswers(raw, activity, previous = []) {
+  if (raw === undefined || raw === null) return { subAnswers: [] };
+  if (!Array.isArray(raw)) return { error: 'Invalid sub activity answers' };
+  if (!activity) return { subAnswers: [] };
+
+  // Allowed: current sub activities and answers, plus whatever this entry already had saved.
+  const allowed = new Map();
+  for (const s of activity.subActivities || []) allowed.set(String(s._id), { name: s.name, answers: [...s.answers] });
+  for (const p of previous || []) {
+    const k = String(p.subActivity);
+    const cur = allowed.get(k) || { name: p.name, answers: [] };
+    for (const a of p.answers || []) if (!cur.answers.some((x) => lower(x) === lower(a))) cur.answers.push(a);
+    allowed.set(k, cur);
+  }
+
+  const subAnswers = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const id = String(item?.subActivity || '');
+    const def = allowed.get(id);
+    if (!def) return { error: 'A sub activity is no longer available. Close the form and open it again.' };
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (item.answers !== undefined && !Array.isArray(item.answers)) return { error: `Sub activity "${def.name}": invalid answers` };
+    const answers = [];
+    for (const a of item.answers || []) {
+      const match = def.answers.find((x) => lower(x) === lower(clean(a)));
+      if (!match) return { error: `Sub activity "${def.name}": answer "${clean(a)}" is not in the list` };
+      if (!answers.includes(match)) answers.push(match);
+    }
+    const other = Boolean(item.other);
+    const otherDescription = other ? (typeof item.otherDescription === 'string' ? item.otherDescription.trim() : '') : '';
+    const otherIssues = other ? (typeof item.otherIssues === 'string' ? item.otherIssues.trim() : '') : '';
+    if (otherDescription.length > 2000) return { error: `Sub activity "${def.name}": description is too long (max 2000 characters)` };
+    if (otherIssues.length > 2000) return { error: `Sub activity "${def.name}": issues are too long (max 2000 characters)` };
+    if (!answers.length && !other) continue;
+    // Keep the order the Super Admin set.
+    answers.sort((a, b) => def.answers.indexOf(a) - def.answers.indexOf(b));
+    subAnswers.push({ subActivity: id, name: def.name, answers, other, otherDescription, otherIssues });
+  }
+  // Same order as the activity's sub activities; ones removed later go last.
+  const order = [...allowed.keys()];
+  subAnswers.sort((a, b) => order.indexOf(a.subActivity) - order.indexOf(b.subActivity));
+  return { subAnswers };
+}
+
+/** One sub activity's answers, e.g. "Normal, Other (Description: …; Issues: …)". */
+function answersOnly(s) {
+  const parts = [...s.answers];
+  if (s.other) {
+    const extra = [s.otherDescription && `Description: ${s.otherDescription}`, s.otherIssues && `Issues: ${s.otherIssues}`].filter(Boolean);
+    parts.push(extra.length ? `${OTHER_ANSWER} (${extra.join('; ')})` : OTHER_ANSWER);
+  }
+  return parts.join(', ');
+}
+
+/** All sub activity answers of an entry as text (audit log). */
+export const subAnswersText = (list = [], sep = '\n') => (list || []).map((s) => `${s.name}: ${answersOnly(s)}`).join(sep);
+
+/** Same text for an Excel cell, with each sub activity name in bold (one line per sub activity). */
+export function subAnswersRichText(list = []) {
+  if (!list?.length) return '';
+  const richText = [];
+  list.forEach((s, i) => {
+    richText.push({ text: `${i ? '\n' : ''}${s.name}:`, font: { bold: true } });
+    richText.push({ text: ` ${answersOnly(s)}` });
+  });
+  return { richText };
+}
