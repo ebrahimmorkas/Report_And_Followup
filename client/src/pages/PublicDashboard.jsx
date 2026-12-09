@@ -121,7 +121,7 @@ const UsersIcon = (p) => (
   <Icon {...p} d={['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'M22 21v-2a4 4 0 0 0-3-3.9', 'M16 3.1a4 4 0 0 1 0 7.8']} />
 );
 
-/** Tick the answers to count, then download each JC's work for today. */
+/** Tick the answers to count, then download each JC's work (all records, credited to the last saver). */
 function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
   const options = [...section.answers.map((a, i) => ({ value: a.text, label: a.text, color: seriesColor(i) })), { value: OTHER, label: 'Other', color: OTHER_COLOR }];
   const [picked, setPicked] = useState(() => new Set(options.map((o) => o.value)));
@@ -137,9 +137,9 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
     <Modal title={`Download JC Work – ${section.title}`} onClose={onClose}>
       <div className="space-y-3 text-sm">
         <p className="text-slate-600">
-          One row per JC with the Jamiats they updated today{jamiatName ? ` (only ${jamiatName})` : ''} and how many records ticked each answer
-          you choose. Records are credited to whoever saved them last; Super Admin edits are left out. <b>Total</b> adds up the chosen answer
-          columns.
+          One row per JC with the Jamiats they updated{jamiatName ? ` (only ${jamiatName})` : ''}, <b>Calls done per Jamiat</b>, and how many
+          records ticked each answer you choose. Every record is credited to whoever saved it last; records last saved by a Super Admin are
+          left out. <b>Total</b> adds up the chosen answer columns.
         </p>
         <div className="flex items-center justify-between">
           <span className="font-medium text-slate-800">Answers to include</span>
