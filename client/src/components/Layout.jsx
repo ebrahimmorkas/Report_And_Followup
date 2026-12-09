@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { api } from '../api';
 import { fullJamiatIds, hasAccess } from '../access';
 import { useLive } from '../live';
-import { useHifzAccess } from '../hooks';
+import { useHifzAccess, usePortal } from '../hooks';
 
 const linkClass = ({ isActive }) =>
   `block rounded-md px-3 py-2 text-sm font-medium ${
@@ -16,7 +16,12 @@ export default function Layout() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const location = useLocation();
-  const canEnter = !isAdmin && (hasAccess(user, 'report') || hasAccess(user, 'followup'));
+  // JC: Report / Follow-up can be hidden by the Super Admin (Settings); Ready for Report needs both.
+  const portal = usePortal();
+  const showReport = isAdmin || portal.showReport;
+  const showFollowUp = isAdmin || portal.showFollowUp;
+  const showReady = !isAdmin && portal.showReport && portal.showFollowUp;
+  const canEnter = showReady && (hasAccess(user, 'report') || hasAccess(user, 'followup'));
   const full = new Set(fullJamiatIds(user));
   const limited = (user.limitedAccess || []).filter((g) => g.active && g.jamiat && !full.has(String(g.jamiat._id)));
   const [readyCount, setReadyCount] = useState(0);
@@ -35,9 +40,9 @@ export default function Layout() {
   }, [canEnter, location.pathname]);
 
   const links = [
-    { to: '/report', label: 'Report' },
-    { to: '/follow-up', label: 'Follow-up' },
-    ...(!isAdmin ? [{ to: '/ready-for-report', label: 'Ready for Report', count: readyCount }] : []),
+    ...(showReport ? [{ to: '/report', label: 'Report' }] : []),
+    ...(showFollowUp ? [{ to: '/follow-up', label: 'Follow-up' }] : []),
+    ...(showReady ? [{ to: '/ready-for-report', label: 'Ready for Report', count: readyCount }] : []),
     ...(isAdmin || hifz.hasAccess ? [{ to: '/hifz-us-sehhat', label: 'Hifz Us Sehhat' }] : []),
     ...(isAdmin
       ? [
@@ -45,6 +50,7 @@ export default function Layout() {
           { to: '/admin/activities', label: 'Activities' },
           { to: '/admin/masters', label: 'Jamiat / Jamaat' },
           { to: '/admin/audit', label: 'Audit Log' },
+          { to: '/admin/settings', label: 'Settings' },
         ]
       : []),
     { to: '/change-password', label: 'Change Password' },

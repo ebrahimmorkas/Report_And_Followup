@@ -7,6 +7,8 @@ import Modal from '../components/Modal';
 import { CATEGORY_STYLE, entryCategory } from '../categories';
 import { hasAccess } from '../access';
 import { useLive } from '../live';
+import { usePortal } from '../hooks';
+import NotAvailable from '../components/NotAvailable';
 import { ActivityAnswersInput, SubAnswersInput, SubAnswersLink, toActivityAnswerBody, toActivityAnswerState, toAnswerBody } from '../components/SubActivities';
 
 /** Tells the sidebar to refresh its "Ready for Report" count. */
@@ -140,6 +142,8 @@ export default function ReadyForReport() {
   const [success, setSuccess] = useState('');
   const [moving, setMoving] = useState(null);
   const today = todayInput();
+  const portal = usePortal();
+  const shown = portal.showReport && portal.showFollowUp;
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -154,12 +158,13 @@ export default function ReadyForReport() {
   }, []);
 
   useEffect(() => {
-    if (!isAdmin) load();
-  }, [load, isAdmin]);
+    if (!isAdmin && shown) load();
+  }, [load, isAdmin, shown]);
 
-  useLive(['entries', 'activities', 'me'], () => !isAdmin && load(true));
+  useLive(['entries', 'activities', 'me'], () => !isAdmin && shown && load(true));
 
   if (isAdmin) return <Navigate to="/" replace />;
+  if (!shown) return <NotAvailable title="Ready for Report" />;
 
   if (!(hasAccess(user, 'followup') && hasAccess(user, 'report'))) {
     return (

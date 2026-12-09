@@ -30,6 +30,14 @@ const SORTS = {
   jamaat: (dir) => ({ jamaatName: dir }),
 };
 
+/** Ids of Jamaats whose name contains the search text (case-insensitive), or null when there is no search. */
+async function jamaatIdsMatching(q) {
+  const text = typeof q === 'string' ? q.trim().slice(0, 100) : '';
+  if (!text) return null;
+  const re = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  return Jamaat.find({ name: re }).distinct('_id');
+}
+
 const sheetSafe = (name) => name.replace(/[\\/?*[\]:]/g, '-').slice(0, 31) || 'Sheet';
 
 /**
@@ -189,6 +197,9 @@ export function createEntryRouter(cfg) {
     }
     if (jamiat) filter.jamiat = jamiat;
     if (jamaat) filter.jamaat = jamaat;
+    // Jamaat name search (partial match).
+    const matching = await jamaatIdsMatching(req.query.q);
+    if (matching) and.push({ jamaat: { $in: matching } });
     // An activity filter also matches new activities done in place of it.
     if (activity) and.push({ $or: [{ activity }, { inPlaceOf: activity }] });
     if (category) {
@@ -376,6 +387,8 @@ export function createEntryRouter(cfg) {
     const jamiatName = new Map(jamiats.map((j) => [String(j._id), j.name]));
     const jamaatFilter = { isActive: true, jamiat: { $in: jamiats.map((j) => j._id) } };
     if (jamaat) jamaatFilter._id = jamaat;
+    const matching = await jamaatIdsMatching(req.query.q);
+    if (matching) jamaatFilter.$and = [{ _id: { $in: matching } }];
     const jamaats = await Jamaat.find(jamaatFilter).lean();
 
     const entryFilter = { ...NOT_DELETED, jamaat: { $in: jamaats.map((j) => j._id) }, $or: [{ activity: act._id }, { inPlaceOf: act._id }] };

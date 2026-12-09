@@ -66,3 +66,24 @@ export function useHifzAccess() {
   }, [version]);
   return access;
 }
+
+/**
+ * What the JC portal shows (Super Admin > Settings): { loaded, showReport, showFollowUp }.
+ * Until loaded, everything counts as shown (no flicker for the common case).
+ */
+export function usePortal() {
+  const [portal, setPortal] = useState({ loaded: false, showReport: true, showFollowUp: true });
+  const [version, setVersion] = useState(0);
+  useLive(['settings'], () => setVersion((v) => v + 1));
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get('/settings/portal')
+      .then((d) => !cancelled && setPortal({ loaded: true, ...d.portal }))
+      .catch(() => !cancelled && setPortal((p) => ({ ...p, loaded: true })));
+    return () => {
+      cancelled = true;
+    };
+  }, [version]);
+  return portal;
+}

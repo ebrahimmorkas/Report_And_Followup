@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, download, fmtDate, qs } from '../api';
 import { useAuth } from '../auth/AuthContext';
-import { useActivities, useJamaats, useJamiats } from '../hooks';
+import { useActivities, useJamaats, useJamiats, usePortal } from '../hooks';
+import NotAvailable from '../components/NotAvailable';
 import Alert from '../components/Alert';
 import Modal from '../components/Modal';
 import { SubAnswersLink } from '../components/SubActivities';
@@ -12,7 +13,7 @@ import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory, isMovedActi
 import { activityAllowed, allowedInJamiat, hasAccess, jamiatIdsFor } from '../access';
 import { useLive } from '../live';
 
-const emptyFilters = { jamiat: '', jamaat: '', category: '', activity: '', from: '', to: '' };
+const emptyFilters = { q: '', jamiat: '', jamaat: '', category: '', activity: '', from: '', to: '' };
 
 function SortHeader({ label, sortKey, sort, onSort }) {
   const active = sort.key === sortKey;
@@ -96,7 +97,19 @@ export default function EntriesPage({ kind }) {
   // Follow-up Bulk: JCs who can add or edit follow-ups.
   const canBulk = kind === 'followup' && !isAdmin && (canCreate || jamiatIdsFor(user, cfg.activityType, 'update').size > 0);
 
+  const portal = usePortal();
+  const hidden = !isAdmin && !(kind === 'report' ? portal.showReport : portal.showFollowUp);
   const [filters, setFilters] = useState(emptyFilters);
+  // Jamaat name search: typed text, applied to the filters after a short pause.
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const q = search.trim();
+      setFilters((f) => (f.q === q ? f : { ...f, q }));
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [search]);
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ items: [], total: 0, pages: 1 });
   const [loading, setLoading] = useState(true);
@@ -142,8 +155,8 @@ export default function EntriesPage({ kind }) {
     if (!silent) setLoading(true);
     try {
       if (view === 'notFilled') {
-        const { jamiat, jamaat, activity, from, to } = filters;
-        setData(await api.get(`${cfg.endpoint}/not-filled${qs({ jamiat, jamaat, activity, from, to, page, limit: 20 })}`));
+        const { q, jamiat, jamaat, activity, from, to } = filters;
+        setData(await api.get(`${cfg.endpoint}/not-filled${qs({ q, jamiat, jamaat, activity, from, to, page, limit: 20 })}`));
       } else {
         setData(await api.get(`${cfg.endpoint}${qs({ ...filters, page, limit: 20, deleted: showDeleted ? 'true' : '', sortBy: sort.key, sortDir: sort.dir })}`));
       }
@@ -207,8 +220,8 @@ export default function EntriesPage({ kind }) {
   const onExportNotFilled = async () => {
     setExporting(true);
     try {
-      const { jamiat, jamaat, activity, from, to } = filters;
-      await download(`${cfg.endpoint}/not-filled/export${qs({ jamiat, jamaat, activity, from, to })}`, 'Not_filled.xlsx');
+      const { q, jamiat, jamaat, activity, from, to } = filters;
+      await download(`${cfg.endpoint}/not-filled/export${qs({ q, jamiat, jamaat, activity, from, to })}`, 'Not_filled.xlsx');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -234,6 +247,8 @@ export default function EntriesPage({ kind }) {
   };
 
   // A JC without any Jamiat has no access until the Super Admin assigns one.
+  if (hidden) return <NotAvailable title={cfg.title} />;
+
   if (noAccess) {
     return (
       <div className="card mx-auto mt-10 max-w-lg p-8 text-center">
@@ -309,6 +324,20 @@ export default function EntriesPage({ kind }) {
       </div>
 
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-7">
+        <div className="relative sm:col-span-2 lg:col-span-7">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
+          <input
+            type="search"
+            className="input pl-9"
+            placeholder="Search Jamaat by name"
+            aria-label="Search Jamaat by name"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
         <select className="input" value={filters.jamiat} onChange={setFilter('jamiat')} disabled={!!singleJamiat}>
           {!singleJamiat && <option value="">All Jamiats</option>}
           {jamiats.map((j) => (
@@ -347,6 +376,7 @@ export default function EntriesPage({ kind }) {
           className="btn-secondary"
           onClick={() => {
             setFilters({ ...emptyFilters, jamiat: singleJamiat?._id || '' });
+            setSearch('');
             setSort({key: '', dir: 'asc'});
             setPage(1);
           }}

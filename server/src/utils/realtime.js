@@ -56,6 +56,7 @@ const KIND = {
   User: 'users',
   'Hifz Case': 'hifz',
   'Hifz Us Sehhat': 'hifz',
+  Settings: 'settings',
 };
 
 /**

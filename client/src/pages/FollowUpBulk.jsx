@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, qs, toInputDate } from '../api';
 import { useAuth } from '../auth/AuthContext';
-import { useActivities, useJamiats } from '../hooks';
+import { useActivities, useJamiats, usePortal } from '../hooks';
+import NotAvailable from '../components/NotAvailable';
 import Alert from '../components/Alert';
 import { groupByCategory, isMovedActivity } from '../categories';
 import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
@@ -140,6 +141,7 @@ function ExtrasInput({ value, onChange, disabled }) {
 
 export default function FollowUpBulk() {
   const { user } = useAuth();
+  const portal = usePortal();
   const usable = useMemo(() => {
     const ids = new Set([...jamiatIdsFor(user, 'followup', 'create'), ...jamiatIdsFor(user, 'followup', 'update')]);
     return ids;
@@ -257,6 +259,8 @@ export default function FollowUpBulk() {
       setSaving(false);
     }
   };
+
+  if (portal.loaded && !portal.showFollowUp) return <NotAvailable title="Follow-up" />;
 
   const term = search.trim().toLowerCase();
   const rows = data ? data.rows.filter((r) => !term || r.jamaat.name.toLowerCase().includes(term)) : [];

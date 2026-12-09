@@ -12,6 +12,8 @@ import Masters from './pages/admin/Masters';
 import AuditLog from './pages/admin/AuditLog';
 import PublicDashboard from './pages/PublicDashboard';
 import FollowUpBulk from './pages/FollowUpBulk';
+import Settings from './pages/admin/Settings';
+import { usePortal } from './hooks';
 
 function RequireAuth({ children, adminOnly }) {
   const { user, loading, isAdmin } = useAuth();
@@ -19,6 +21,14 @@ function RequireAuth({ children, adminOnly }) {
   if (!user) return <Navigate to="/login" replace />;
   if (adminOnly && !isAdmin) return <Navigate to="/" replace />;
   return children;
+}
+
+/** Start page: Report, or Follow-up when the Super Admin has hidden Report for JCs. */
+function Home() {
+  const { isAdmin } = useAuth();
+  const portal = usePortal();
+  if (!isAdmin && !portal.loaded) return null;
+  return <Navigate to={isAdmin || portal.showReport || !portal.showFollowUp ? '/report' : '/follow-up'} replace />;
 }
 
 export default function App() {
@@ -36,7 +46,7 @@ export default function App() {
           </RequireAuth>
         }
       >
-        <Route index element={<Navigate to="/report" replace />} />
+        <Route index element={<Home />} />
         <Route path="report" element={<EntriesPage kind="report" key="report" />} />
         <Route path="follow-up" element={<EntriesPage kind="followup" key="followup" />} />
         <Route path="follow-up/bulk" element={<FollowUpBulk />} />
@@ -47,6 +57,7 @@ export default function App() {
         <Route path="admin/activities" element={<RequireAuth adminOnly><Activities /></RequireAuth>} />
         <Route path="admin/masters" element={<RequireAuth adminOnly><Masters /></RequireAuth>} />
         <Route path="admin/audit" element={<RequireAuth adminOnly><AuditLog /></RequireAuth>} />
+        <Route path="admin/settings" element={<RequireAuth adminOnly><Settings /></RequireAuth>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
