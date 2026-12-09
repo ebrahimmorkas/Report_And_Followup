@@ -9,7 +9,7 @@ import { isValidId } from '../utils/http.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
 import { audit } from '../utils/audit.js';
-import { readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
+import { publicAnswers, readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
 import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
 import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
 
@@ -438,6 +438,145 @@ export function createEntryRouter(cfg) {
     await wb.xlsx.write(res);
     res.end();
   });
+
+  // ---------- Bulk (Follow-up only): one Jamiat + one listed activity, every active Jamaat in one table ----------
+  // Only the main answers (no "Other"), date, description, issues and extra activities are edited here.
+  // "Other" and sub activity answers already on an entry are kept as they are.
+  if (module === 'followup') {
+    const BULK_MAX = 1000;
+    const bulkKey = (activity) => `a:${activity._id}`;
+
+    async function bulkContext(req, jamiatId, activityId) {
+      if (!isValidId(jamiatId) || !isValidId(activityId)) return { error: 'Select a Jamiat and an activity' };
+      const access = await accessOf(req);
+      if (!visibleJamiats(access).includes(String(jamiatId))) return { status: 403, error: 'You do not have access to this Jamiat' };
+      const jamiat = await Jamiat.findOne({ _id: jamiatId, isActive: true }).lean();
+      if (!jamiat) return { error: 'Jamiat not found or inactive' };
+      const activity = await findListedActivity(activityId);
+      if (!activity) return { error: 'Activity not found or not available here' };
+      if ((await movedActivityIds()).some((id) => String(id) === String(activity._id))) {
+        return { error: 'This activity has been moved to Report. Its follow-ups are in "Ready for Report".' };
+      }
+      return { access, jamiat, activity };
+    }
+
+    const bulkEntry = (e) => ({
+      _id: e._id,
+      customActivity: e.customActivity || '',
+      [cfg.dateField]: e[cfg.dateField],
+      activityAnswers: e.activityAnswers || null,
+      hasSubAnswers: Boolean(e.subAnswers?.length),
+      description: e.description || '',
+      issues: e.issues || '',
+      extraActivities: (e.extraActivities || []).map((x) => ({ name: x.name })),
+    });
+
+    router.get('/bulk', jcOnly, async (req, res) => {
+      const ctx = await bulkContext(req, req.query.jamiat, req.query.activity);
+      if (ctx.error) return res.status(ctx.status || 400).json({ message: ctx.error });
+      const { access, jamiat, activity } = ctx;
+      const jamaats = await Jamaat.find({ jamiat: jamiat._id, isActive: true }).collation({ locale: 'en', strength: 2 }).sort({ name: 1 }).lean();
+      const entries = await cfg.Model.find({ ...NOT_DELETED, jamaat: { $in: jamaats.map((j) => j._id) }, activityKey: bulkKey(activity) }).lean();
+      const byJamaat = new Map(entries.map((e) => [String(e.jamaat), e]));
+      const newDoc = { jamiat: jamiat._id, activity: activity._id, customActivity: '' };
+      const rows = jamaats.map((j) => {
+        const e = byJamaat.get(String(j._id));
+        return {
+          jamaat: { _id: j._id, name: j.name },
+          entry: e ? bulkEntry(e) : null,
+          // A new activity done "in place of" this one is shown but edited only from its own form.
+          canSave: e ? !e.customActivity && can(access, 'update', e) : can(access, 'create', newDoc),
+        };
+      });
+      res.json({
+        jamiat: { _id: jamiat._id, name: jamiat.name },
+        activity: { _id: activity._id, name: activity.name, category: activity.category, answers: publicAnswers(activity.answers), followUpDate: activity.followUpDate || null },
+        rows,
+      });
+    });
+
+    router.post('/bulk', jcOnly, async (req, res) => {
+      const { jamiat: jamiatId, activity: activityId, rows } = req.body || {};
+      const ctx = await bulkContext(req, jamiatId, activityId);
+      if (ctx.error) return res.status(ctx.status || 400).json({ message: ctx.error });
+      if (!Array.isArray(rows) || !rows.length) return res.status(400).json({ message: 'Nothing to save' });
+      if (rows.length > BULK_MAX) return res.status(400).json({ message: `Too many rows (max ${BULK_MAX})` });
+      const { activity } = ctx;
+
+      const results = [];
+      for (const row of rows) {
+        const jamaatId = row?.jamaat;
+        const fail = (error) => results.push({ jamaat: jamaatId, ok: false, error });
+        if (!isValidId(jamaatId)) {
+          fail('Invalid Jamaat');
+          continue;
+        }
+        if (row.answers !== undefined && !Array.isArray(row.answers)) {
+          fail('Invalid answers');
+          continue;
+        }
+        try {
+          let existing = null;
+          if (row.entry) {
+            req.params = { id: row.entry };
+            existing = await findOwned(req, 'update');
+            if (!existing || String(existing.jamaat) !== String(jamaatId) || existing.activityKey !== bulkKey(activity) || existing.customActivity) {
+              fail('Entry not found or you are not allowed to edit it. Reload the table.');
+              continue;
+            }
+          }
+          const prev = existing?.activityAnswers;
+          const body = {
+            jamaat: jamaatId,
+            activity: String(activity._id),
+            [cfg.dateField]: row[cfg.dateField],
+            description: row.description,
+            issues: row.issues,
+            extraActivities: row.extraActivities,
+            // "Other" (and its text) and sub activity answers already on the entry are kept.
+            activityAnswers: {
+              answers: row.answers || [],
+              other: Boolean(prev?.other),
+              otherDescription: prev?.otherDescription || '',
+              otherIssues: prev?.otherIssues || '',
+            },
+            subAnswers: (existing?.subAnswers || []).map((x) => ({
+              subActivity: String(x.subActivity),
+              answers: x.answers,
+              other: x.other,
+              otherDescription: x.otherDescription,
+              otherIssues: x.otherIssues,
+            })),
+          };
+          const rowReq = Object.create(req);
+          rowReq.body = body;
+          const { doc, error } = await buildDoc(rowReq, existing ? 'update' : 'create', existing);
+          if (error) {
+            fail(error);
+            continue;
+          }
+
+          if (existing) {
+            const before = await loadPopulated(existing._id);
+            existing.set({ ...doc, updatedBy: req.user._id });
+            await existing.save();
+            const item = await loadPopulated(existing._id);
+            await audit(req, { action: 'UPDATE', entity: cfg.title, entityId: item._id, summary: `Edited ${describe(item)} (bulk)`, before: cfg.snapshot(before), after: cfg.snapshot(item) });
+          } else {
+            const created = await cfg.Model.create({ ...doc, createdBy: req.user._id });
+            const item = await loadPopulated(created._id);
+            await audit(req, { action: 'CREATE', entity: cfg.title, entityId: item._id, summary: `Added ${describe(item)} (bulk)`, after: cfg.snapshot(item) });
+          }
+          results.push({ jamaat: jamaatId, ok: true });
+        } catch (e) {
+          if (e.code === 11000) fail(`This activity has already been entered for this Jamaat in ${cfg.title}. Reload the table.`);
+          else throw e;
+        }
+      }
+      const saved = results.filter((r) => r.ok).length;
+      res.json({ saved, failed: results.length - saved, results });
+    });
+  }
 
   // ---------- List ----------
   // ?deleted=true (Super Admin only) lists soft-deleted entries instead.

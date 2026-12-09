@@ -33,6 +33,8 @@ const activitySchema = new mongoose.Schema(
     // dashboardEnabled = false turns the link off.
     dashboardToken: { type: String, default: null },
     dashboardEnabled: { type: Boolean, default: false },
+    // Optional Follow-up "planned date" set by the Super Admin; pre-fills new rows in Follow-up Bulk.
+    followUpDate: { type: Date, default: null },
   },
   { timestamps: true }
 );

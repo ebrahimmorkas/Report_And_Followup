@@ -5,6 +5,7 @@ import { requireRole } from '../middleware/auth.js';
 import { ROLES } from '../models/User.js';
 import { isValidId } from '../utils/http.js';
 import { audit } from '../utils/audit.js';
+import { formatDate, parseDateOnly } from '../utils/dates.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook, yesNo as yesNoCell } from '../utils/bulkExcel.js';
 import {
   answerDefsText,
@@ -57,6 +58,14 @@ function readBody(body = {}) {
     if (error) return { error };
     data.answers = answers;
   }
+  // Optional default Follow-up date ('' clears it; left unchanged when not sent).
+  if (body.followUpDate !== undefined) {
+    if (body.followUpDate === '' || body.followUpDate === null) data.followUpDate = null;
+    else {
+      data.followUpDate = parseDateOnly(body.followUpDate);
+      if (!data.followUpDate) return { error: 'Invalid Follow-up date' };
+    }
+  }
   // Optional sub activities with their answers (left unchanged when not sent).
   if (body.subActivities !== undefined) {
     const { subActivities, error } = readSubActivityDefs(body.subActivities);
@@ -67,7 +76,7 @@ function readBody(body = {}) {
 }
 
 const yesNo = (v) => (v ? 'Yes' : 'No');
-const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), 'Sub Activities': subActivityDefsText(a.subActivities) });
+const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), 'Sub Activities': subActivityDefsText(a.subActivities), 'Follow-up Date': formatDate(a.followUpDate) });
 
 function duplicate(res, e) {
   if (e.code === 11000) return res.status(409).json({ message: 'An activity with this name already exists' });

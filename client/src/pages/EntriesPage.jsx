@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, download, fmtDate, qs } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { useActivities, useJamaats, useJamiats } from '../hooks';
@@ -92,6 +93,8 @@ export default function EntriesPage({ kind }) {
   // A JC needs a full Jamiat or an active limited grant for this module.
   const noAccess = !isAdmin && !hasAccess(user, cfg.activityType);
   const canCreate = !isAdmin && jamiatIdsFor(user, cfg.activityType, 'create').size > 0;
+  // Follow-up Bulk: JCs who can add or edit follow-ups.
+  const canBulk = kind === 'followup' && !isAdmin && (canCreate || jamiatIdsFor(user, cfg.activityType, 'update').size > 0);
 
   const [filters, setFilters] = useState(emptyFilters);
   const [page, setPage] = useState(1);
@@ -291,6 +294,11 @@ export default function EntriesPage({ kind }) {
             <button className="btn-secondary" onClick={() => setExportOpen(true)} disabled={exporting}>
               {exporting ? 'Exporting…' : 'Export to Excel'}
             </button>
+          )}
+          {canBulk && (
+            <Link to="/follow-up/bulk" className="btn-secondary">
+              Bulk
+            </Link>
           )}
           {canCreate && (
             <button className="btn-primary" onClick={() => setEditing('new')}>

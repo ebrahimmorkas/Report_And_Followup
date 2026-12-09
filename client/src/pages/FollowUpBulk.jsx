@@ -1,0 +1,428 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api, qs, toInputDate } from '../api';
+import { useAuth } from '../auth/AuthContext';
+import { useActivities, useJamiats } from '../hooks';
+import Alert from '../components/Alert';
+import { groupByCategory, isMovedActivity } from '../categories';
+import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
+
+/**
+ * Follow-up Bulk: pick a Jamiat and an activity, then fill or edit every Jamaat in one table and save all
+ * changed rows at once. Only the activity's own answers (no "Other"), date, description, issues and extra
+ * activities are edited here; "Other" and sub activity answers already on an entry are kept by the server.
+ */
+
+/** Draft of one row from the server's row (new rows get the activity's default Follow-up date). */
+function toDraft(row, defaultDate) {
+  const e = row.entry;
+  return {
+    plannedDate: e ? toInputDate(e.plannedDate) : toInputDate(defaultDate),
+    answers: e?.activityAnswers?.answers || [],
+    description: e?.description || '',
+    issues: e?.issues || '',
+    extras: (e?.extraActivities || []).map((x) => x.name),
+  };
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const cleanExtras = (list) => list.map((x) => x.trim()).filter(Boolean);
+const comparable = (d) => ({ ...d, description: d.description.trim(), issues: d.issues.trim(), extras: cleanExtras(d.extras) });
+
+/** Multi-select dropdown with checkboxes (answers of the main activity). */
+function MultiSelect({ options, value, onChange, disabled }) {
+  const [pos, setPos] = useState(null); // fixed position of the open list (it floats over the scrolling table)
+  const open = Boolean(pos);
+  const boxRef = useRef(null);
+  const listRef = useRef(null);
+  const close = () => setPos(null);
+  const openList = () => {
+    const r = boxRef.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const width = Math.max(r.width, 220);
+    setPos(below < 270 && r.top > below ? { left: r.left, width, bottom: window.innerHeight - r.top + 4 } : { left: r.left, width, top: r.bottom + 4 });
+  };
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => !boxRef.current?.contains(e.target) && !listRef.current?.contains(e.target) && close();
+    const onKey = (e) => e.key === 'Escape' && close();
+    const onScroll = (e) => !listRef.current?.contains(e.target) && close();
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+  const toggle = (text) => onChange(value.includes(text) ? value.filter((v) => v !== text) : options.filter((o) => o === text || value.includes(o)));
+  // Answers saved earlier but since removed by the Super Admin stay shown (and can be unticked).
+  const all = [...options, ...value.filter((v) => !options.includes(v))];
+
+  return (
+    <div ref={boxRef}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => (open ? close() : openList())}
+        className="flex min-h-[38px] w-full items-center justify-between gap-2 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-left text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className="flex flex-wrap gap-1">
+          {value.length ? (
+            value.map((v) => (
+              <span key={v} className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700">
+                {v}
+              </span>
+            ))
+          ) : (
+            <span className="text-slate-400">Select answers</span>
+          )}
+        </span>
+        <span className="text-xs text-slate-400">▾</span>
+      </button>
+      {open && (
+        <ul
+          ref={listRef}
+          role="listbox"
+          aria-multiselectable="true"
+          style={pos}
+          className="fixed z-40 max-h-64 overflow-auto rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg"
+        >
+          {all.map((o) => (
+            <li key={o}>
+              <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-slate-50">
+                <input type="checkbox" checked={value.includes(o)} onChange={() => toggle(o)} />
+                <span>{o}</span>
+                {!options.includes(o) && <span className="text-xs text-slate-400">(removed)</span>}
+              </label>
+            </li>
+          ))}
+          {!all.length && <li className="px-3 py-2 text-slate-400">This activity has no answers</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Extra activities of one row: one input per activity, + Add, ×. */
+function ExtrasInput({ value, onChange, disabled }) {
+  return (
+    <div className="space-y-1">
+      {value.map((x, i) => (
+        <div key={i} className="flex gap-1">
+          <input
+            className="input !py-1"
+            value={x}
+            disabled={disabled}
+            placeholder="Activity name"
+            onChange={(e) => onChange(value.map((v, j) => (j === i ? e.target.value : v)))}
+          />
+          {!disabled && (
+            <button type="button" className="px-1 text-lg leading-none text-slate-400 hover:text-red-600" title="Remove" onClick={() => onChange(value.filter((_, j) => j !== i))}>
+              ×
+            </button>
+          )}
+        </div>
+      ))}
+      {!disabled && (
+        <button type="button" className="text-xs font-medium text-indigo-600 hover:underline" onClick={() => onChange([...value, ''])}>
+          + Add extra activity
+        </button>
+      )}
+    </div>
+  );
+}
+
+export default function FollowUpBulk() {
+  const { user } = useAuth();
+  const usable = useMemo(() => {
+    const ids = new Set([...jamiatIdsFor(user, 'followup', 'create'), ...jamiatIdsFor(user, 'followup', 'update')]);
+    return ids;
+  }, [user]);
+  const jamiats = useJamiats({ activeOnly: true }).filter((j) => usable.has(String(j._id)));
+  const allActivities = useActivities('followup', { activeOnly: true });
+
+  const [jamiat, setJamiat] = useState('');
+  const [activity, setActivity] = useState('');
+  const [data, setData] = useState(null); // { jamiat, activity, rows }
+  const [drafts, setDrafts] = useState({}); // jamaatId -> draft
+  const [errors, setErrors] = useState({}); // jamaatId -> message
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (!jamiat && jamiats.length === 1) setJamiat(jamiats[0]._id);
+  }, [jamiats, jamiat]);
+
+  // Activities usable in the Jamiat (create or update), not moved to Report.
+  const activities = useMemo(() => {
+    const create = allowedInJamiat(user, 'followup', 'create', jamiat);
+    const update = allowedInJamiat(user, 'followup', 'update', jamiat);
+    return allActivities.filter((a) => !isMovedActivity(a) && (activityAllowed(create, a) || activityAllowed(update, a)));
+  }, [allActivities, user, jamiat]);
+
+  const original = useMemo(() => {
+    if (!data) return {};
+    return Object.fromEntries(data.rows.map((r) => [r.jamaat._id, toDraft(r, data.activity.followUpDate)]));
+  }, [data]);
+  const changedIds = useMemo(
+    () => (data ? data.rows.filter((r) => r.canSave && drafts[r.jamaat._id] && !same(comparable(drafts[r.jamaat._id]), comparable(original[r.jamaat._id]))).map((r) => r.jamaat._id) : []),
+    [data, drafts, original]
+  );
+  const dirty = changedIds.length > 0;
+
+  // Warn before leaving the page with unsaved rows.
+  useEffect(() => {
+    if (!dirty) return;
+    const onBefore = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBefore);
+    return () => window.removeEventListener('beforeunload', onBefore);
+  }, [dirty]);
+
+  /** Loads the table. keep = { jamaatId: draft } of rows whose edits should stay (failed saves). */
+  const load = useCallback(async (jamiatId, activityId, keep = {}) => {
+    if (!jamiatId || !activityId) {
+      setData(null);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const d = await api.get(`/followups/bulk${qs({ jamiat: jamiatId, activity: activityId })}`);
+      setData(d);
+      setDrafts(Object.fromEntries(d.rows.map((r) => [r.jamaat._id, keep[r.jamaat._id] || toDraft(r, d.activity.followUpDate)])));
+    } catch (e) {
+      setData(null);
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const confirmDiscard = () => !dirty || window.confirm('You have unsaved changes in the table. Discard them?');
+  const pick = (nextJamiat, nextActivity) => {
+    if (!confirmDiscard()) return;
+    setJamiat(nextJamiat);
+    setActivity(nextActivity);
+    setErrors({});
+    setNotice('');
+    setSearch('');
+    load(nextJamiat, nextActivity);
+  };
+
+  const setField = (id, key, value) => {
+    setDrafts((d) => ({ ...d, [id]: { ...d[id], [key]: value } }));
+    setNotice('');
+  };
+
+  const onSave = async () => {
+    setError('');
+    setNotice('');
+    setSaving(true);
+    const rows = changedIds.map((id) => {
+      const row = data.rows.find((r) => r.jamaat._id === id);
+      const d = drafts[id];
+      return {
+        jamaat: id,
+        entry: row.entry?._id || null,
+        plannedDate: d.plannedDate,
+        answers: d.answers,
+        description: d.description,
+        issues: d.issues,
+        extraActivities: cleanExtras(d.extras).map((name) => ({ name })),
+      };
+    });
+    try {
+      const res = await api.post('/followups/bulk', { jamiat, activity, rows });
+      const failed = res.results.filter((r) => !r.ok);
+      const errs = Object.fromEntries(failed.map((r) => [String(r.jamaat), r.error]));
+      setErrors(errs);
+      await load(jamiat, activity, Object.fromEntries(failed.map((r) => [String(r.jamaat), drafts[String(r.jamaat)]])));
+      if (failed.length) setError(`${res.saved} row(s) saved. ${failed.length} row(s) could not be saved; see the messages in red.`);
+      else setNotice(`${res.saved} row(s) saved.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const term = search.trim().toLowerCase();
+  const rows = data ? data.rows.filter((r) => !term || r.jamaat.name.toLowerCase().includes(term)) : [];
+  const answerOptions = data ? data.activity.answers.map((a) => a.text) : [];
+  const filledCount = data ? data.rows.filter((r) => r.entry).length : 0;
+
+  return (
+    <div className="pb-24">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">Follow-up – Bulk</h1>
+          <p className="text-sm text-slate-500">Fill or edit every Jamaat of a Jamiat for one activity, then save all changes at once.</p>
+        </div>
+        <Link
+          to="/follow-up"
+          className="btn-secondary"
+          onClick={(e) => {
+            if (!confirmDiscard()) e.preventDefault();
+          }}
+        >
+          ← Back to Follow-up
+        </Link>
+      </div>
+
+      <div className="card mb-4 grid gap-4 p-4 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="bulk-jamiat">Jamiat *</label>
+          <select id="bulk-jamiat" className="input" value={jamiat} onChange={(e) => pick(e.target.value, activity)}>
+            <option value="">Select Jamiat</option>
+            {jamiats.map((j) => (
+              <option key={j._id} value={j._id}>{j.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="bulk-activity">Activity *</label>
+          <select id="bulk-activity" className="input" value={activity} onChange={(e) => pick(jamiat, e.target.value)} disabled={!jamiat}>
+            <option value="">Select Activity</option>
+            {groupByCategory(activities).map((g) => (
+              <optgroup key={g.category} label={g.category}>
+                {g.items.map((a) => (
+                  <option key={a._id} value={a._id}>{a.name}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <Alert>{error}</Alert>
+      {notice && <div className="mb-3 rounded-md bg-emerald-50 p-3 text-sm text-emerald-700">{notice}</div>}
+
+      {!data && !loading && !error && (
+        <p className="card p-8 text-center text-sm text-slate-500">Select a Jamiat and an activity to see its Jamaats.</p>
+      )}
+      {loading && <p className="card p-8 text-center text-sm text-slate-500">Loading…</p>}
+
+      {data && !loading && (
+        <>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-slate-600">
+              <b>{data.activity.name}</b> in <b>{data.jamiat.name}</b>: {data.rows.length} Jamaats, {filledCount} already filled.
+              {data.activity.followUpDate && <> New rows start with the date {toInputDate(data.activity.followUpDate).split('-').reverse().join('-')}.</>}
+            </p>
+            <input type="search" className="input max-w-xs" placeholder="Search Jamaat" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search Jamaat" />
+          </div>
+          <div className="card overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200">
+              <thead className="bg-slate-50">
+                <tr>
+                  <th className="th w-10">#</th>
+                  <th className="th min-w-[150px]">Jamaat</th>
+                  <th className="th min-w-[150px]">Planned date *</th>
+                  <th className="th min-w-[200px]">Answers</th>
+                  <th className="th min-w-[180px]">Description</th>
+                  <th className="th min-w-[180px]">Issues</th>
+                  <th className="th min-w-[190px]">Extra activities</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.map((r, i) => {
+                  const id = r.jamaat._id;
+                  const d = drafts[id];
+                  if (!d) return null;
+                  const changed = changedIds.includes(id);
+                  const err = errors[id];
+                  const locked = !r.canSave;
+                  const aa = r.entry?.activityAnswers;
+                  return (
+                    <tr key={id} className={err ? 'bg-red-50/60' : changed ? 'bg-amber-50/60' : ''}>
+                      <td className="td text-slate-400">{i + 1}</td>
+                      <td className="td">
+                        <div className="font-medium text-slate-800">{r.jamaat.name}</div>
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {r.entry ? (
+                            <span className="badge bg-emerald-50 text-emerald-700">Filled</span>
+                          ) : (
+                            <span className="badge bg-slate-100 text-slate-500">Not filled</span>
+                          )}
+                          {changed && <span className="badge bg-amber-100 text-amber-800">Changed</span>}
+                        </div>
+                        {r.entry?.customActivity && (
+                          <p className="mt-1 text-xs text-slate-500">Done as new activity “{r.entry.customActivity}”. Edit it from the Follow-up list.</p>
+                        )}
+                        {locked && !r.entry?.customActivity && <p className="mt-1 text-xs text-slate-500">Your access does not allow saving here.</p>}
+                        {aa?.other && (
+                          <p className="mt-1 text-xs text-slate-500" title={[aa.otherDescription, aa.otherIssues].filter(Boolean).join(' | ')}>
+                            Has “Other” answer (kept as it is)
+                          </p>
+                        )}
+                        {r.entry?.hasSubAnswers && <p className="mt-1 text-xs text-slate-500">Sub activity answers kept as they are</p>}
+                        {err && <p className="mt-1 text-xs font-medium text-red-700">{err}</p>}
+                      </td>
+                      <td className="td">
+                        <input type="date" className="input !py-1" value={d.plannedDate} disabled={locked} onChange={(e) => setField(id, 'plannedDate', e.target.value)} />
+                      </td>
+                      <td className="td">
+                        <MultiSelect options={answerOptions} value={d.answers} disabled={locked} onChange={(v) => setField(id, 'answers', v)} />
+                      </td>
+                      <td className="td">
+                        <textarea className="input !py-1" rows={2} value={d.description} disabled={locked} onChange={(e) => setField(id, 'description', e.target.value)} />
+                      </td>
+                      <td className="td">
+                        <textarea className="input !py-1" rows={2} value={d.issues} disabled={locked} onChange={(e) => setField(id, 'issues', e.target.value)} />
+                      </td>
+                      <td className="td">
+                        <ExtrasInput value={d.extras} disabled={locked} onChange={(v) => setField(id, 'extras', v)} />
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!rows.length && (
+                  <tr>
+                    <td colSpan={7} className="td py-8 text-center text-slate-400">{data.rows.length ? 'No Jamaat matches the search' : 'This Jamiat has no active Jamaats'}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Save bar */}
+          <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 shadow-[0_-2px_8px_rgba(0,0,0,0.05)] backdrop-blur">
+            <div className="mx-auto flex max-w-7xl items-center justify-end gap-3 px-4 py-3">
+              <span className="mr-auto text-sm text-slate-600">
+                {dirty ? `${changedIds.length} row(s) changed` : 'No changes'}
+                <span className="ml-2 text-xs text-slate-400">Only changed rows are saved. A row needs a Planned date.</span>
+              </span>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!dirty || saving}
+                onClick={() => {
+                  if (!window.confirm('Discard all unsaved changes?')) return;
+                  setDrafts(original);
+                  setErrors({});
+                }}
+              >
+                Discard changes
+              </button>
+              <button type="button" className="btn-primary" disabled={!dirty || saving} onClick={onSave}>
+                {saving ? 'Saving…' : `Save${dirty ? ` (${changedIds.length})` : ''}`}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

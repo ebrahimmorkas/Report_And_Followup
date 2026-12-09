@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, download } from '../../api';
+import { api, download, fmtDate, toInputDate } from '../../api';
 import Alert from '../../components/Alert';
 import Modal from '../../components/Modal';
 import BulkUpload from '../../components/BulkUpload';
@@ -190,6 +190,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
     showInReport: initial?.showInReport ?? false,
     showInFollowUp: initial?.showInFollowUp ?? false,
     isActive: initial?.isActive ?? true,
+    followUpDate: toInputDate(initial?.followUpDate),
   });
   const [subs, setSubs] = useState(() => (initial?.subActivities || []).map(newSub));
   const [answers, setAnswers] = useState(() => (initial?.answers || []).map(newAnswer));
@@ -210,7 +211,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
     });
     setBusy(true);
     try {
-      const body = { ...form, answers: answers.map(({ _id, text, description }) => ({ _id, text, description })), subActivities };
+      const body = { ...form, followUpDate: form.showInFollowUp ? form.followUpDate : '', answers: answers.map(({ _id, text, description }) => ({ _id, text, description })), subActivities };
       const d = initial ? await api.put(`/activities/${initial._id}`, body) : await api.post('/activities', body);
       onSaved(d.activity);
     } catch (err) {
@@ -247,6 +248,13 @@ function ActivityForm({ initial, onSaved, onCancel }) {
           </label>
         </div>
       </div>
+      {form.showInFollowUp && (
+        <div>
+          <label className="label" htmlFor="act-fu-date">Follow-up date (optional)</label>
+          <input id="act-fu-date" type="date" className="input sm:w-56" value={form.followUpDate} onChange={set('followUpDate')} />
+          <p className="mt-1 text-xs text-slate-500">Pre-fills the Planned date of new rows in Follow-up Bulk. Leave empty for no date.</p>
+        </div>
+      )}
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={form.isActive} onChange={set('isActive')} /> Active
       </label>
@@ -409,7 +417,10 @@ export default function Activities() {
                   )}
                 </td>
                 <td className="td text-center"><Tick on={a.showInReport} /></td>
-                <td className="td text-center"><Tick on={a.showInFollowUp} /></td>
+                <td className="td text-center">
+                  <Tick on={a.showInFollowUp} />
+                  {a.showInFollowUp && a.followUpDate && <div className="mt-0.5 text-xs text-slate-500" title="Follow-up date">{fmtDate(a.followUpDate)}</div>}
+                </td>
                 <td className="td text-sm">
                   {a.answers?.length ? (
                     <span title={a.answers.map((x) => (x.description ? `${x.text}: ${x.description}` : x.text)).join('\n')}>

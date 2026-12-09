@@ -11,6 +11,7 @@ import Activities from './pages/admin/Activities';
 import Masters from './pages/admin/Masters';
 import AuditLog from './pages/admin/AuditLog';
 import PublicDashboard from './pages/PublicDashboard';
+import FollowUpBulk from './pages/FollowUpBulk';
 
 function RequireAuth({ children, adminOnly }) {
   const { user, loading, isAdmin } = useAuth();
@@ -38,6 +39,7 @@ export default function App() {
         <Route index element={<Navigate to="/report" replace />} />
         <Route path="report" element={<EntriesPage kind="report" key="report" />} />
         <Route path="follow-up" element={<EntriesPage kind="followup" key="followup" />} />
+        <Route path="follow-up/bulk" element={<FollowUpBulk />} />
         <Route path="ready-for-report" element={<ReadyForReport />} />
         <Route path="hifz-us-sehhat" element={<HifzUsSehhat />} />
         <Route path="change-password" element={<ChangePassword />} />
