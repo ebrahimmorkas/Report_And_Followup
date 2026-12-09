@@ -133,6 +133,9 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
       return next;
     });
   const all = picked.size === options.length;
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const badRange = from && to && from > to;
   return (
     <Modal title={`Download JC Work – ${section.title}`} onClose={onClose}>
       <div className="space-y-3 text-sm">
@@ -141,6 +144,23 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
           records ticked each answer you choose. Every record is credited to whoever saved it last; records last saved by a Super Admin are
           left out. <b>Total</b> adds up the chosen answer columns.
         </p>
+        <div>
+          <span className="font-medium text-slate-800">Last edited between</span>
+          <span className="ml-1 text-xs text-slate-500">(optional, both dates included)</span>
+          <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+            <label className="block text-xs text-slate-600">
+              Start date
+              <input type="date" className="input mt-0.5 w-full" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+            </label>
+            <label className="block text-xs text-slate-600">
+              End date
+              <input type="date" className="input mt-0.5 w-full" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+            </label>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            {from && to ? 'Only records last edited in this range.' : from ? 'From the start date till now.' : to ? 'Everything up to the end date.' : 'No dates: all records.'}
+          </p>
+        </div>
         <div className="flex items-center justify-between">
           <span className="font-medium text-slate-800">Answers to include</span>
           <button
@@ -167,12 +187,13 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
           {!picked.size && <span className="mr-auto text-xs text-red-600">Tick at least one answer</span>}
+          {picked.size > 0 && badRange && <span className="mr-auto text-xs text-red-600">Start date must be on or before End date</span>}
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
           <button
             type="button"
             className="btn-primary inline-flex items-center gap-1.5"
-            disabled={!picked.size}
-            onClick={() => onDownload(options.filter((o) => picked.has(o.value)).map((o) => o.value))}
+            disabled={!picked.size || badRange}
+            onClick={() => onDownload(options.filter((o) => picked.has(o.value)).map((o) => o.value), from, to)}
           >
             <DownloadIcon /> Download
           </button>
@@ -846,10 +867,10 @@ export default function PublicDashboard() {
           section={jcWork}
           jamiatName={jamiatName}
           onClose={() => setJcWork(null)}
-          onDownload={(answers) => {
+          onDownload={(answers, from, to) => {
             const s = jcWork;
             setJcWork(null);
-            download(`${base}/jc-work${qs({ module: s.module, answers: JSON.stringify(answers), jamiat })}`, 'JC_Work.xlsx').catch(fail);
+            download(`${base}/jc-work${qs({ module: s.module, answers: JSON.stringify(answers), jamiat, from, to })}`, 'JC_Work.xlsx').catch(fail);
           }}
         />
       )}

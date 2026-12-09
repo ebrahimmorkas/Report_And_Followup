@@ -8,7 +8,7 @@ import Report from '../models/Report.js';
 import FollowUp from '../models/FollowUp.js';
 import { NOT_DELETED } from '../models/entryActivity.js';
 import { isValidId } from '../utils/http.js';
-import { formatDate, todayString } from '../utils/dates.js';
+import { formatDate, todayString, parseDateOnly } from '../utils/dates.js';
 import { ROLES } from '../models/User.js';
 import { buildEntriesWorkbook, ENTRY_POPULATE } from './entryRouter.js';
 import { reportConfig } from './reports.js';
@@ -289,7 +289,8 @@ router.get('/:token/not-ticked', async (req, res) => {
 // ---------- Excel: work of each JC ----------
 /**
  * Every live record is credited to whoever saved it last: the last editor, or the creator if never
- * edited. Records last saved by a Super Admin are left out.
+ * edited. Records last saved by a Super Admin are left out. Optional from/to dates (inclusive, app timezone)
+ * keep only records whose last save falls in that range; either end may be left open.
  * One row per JC: the Jamiats of those records, Calls done per Jamiat (records in each Jamiat),
  * a count per chosen answer (records that ticked it), and Total = the sum of the chosen answer columns.
  */
@@ -307,12 +308,25 @@ router.get('/:token/jc-work', async (req, res) => {
   }
   chosen = [...new Set(chosen)];
 
+  const from = req.query.from ? parseDateOnly(req.query.from) : null;
+  const to = req.query.to ? parseDateOnly(req.query.to) : null;
+  if ((req.query.from && !from) || (req.query.to && !to)) return res.status(400).json({ message: 'Invalid date' });
+  if (from && to && from > to) return res.status(400).json({ message: 'Start date must be on or before End date' });
+  const timeZone = process.env.APP_TIMEZONE || 'Asia/Kolkata';
+  const dayOf = (d) => new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(d));
+  const DAY = 24 * 3600 * 1000;
+  // Loose bounds for the query (a day either side covers any timezone); the exact day check is below.
+  const saved = {};
+  if (from) saved.$gte = new Date(from.getTime() - DAY);
+  if (to) saved.$lt = new Date(to.getTime() + 2 * DAY);
+
   const entries = await ctx.mod.Model.find({
     ...NOT_DELETED,
     jamaat: { $in: ctx.jamaats.map((j) => j._id) },
     $or: [{ activity: ctx.activity._id }, { inPlaceOf: ctx.activity._id }],
+    ...(from || to ? { updatedAt: saved } : {}),
   })
-    .select('jamiat activityAnswers createdBy updatedBy')
+    .select('jamiat activityAnswers createdBy updatedBy updatedAt')
     .populate('createdBy', 'name role')
     .populate('updatedBy', 'name role')
     .lean();
@@ -320,7 +334,11 @@ router.get('/:token/jc-work', async (req, res) => {
   const jamiatName = new Map(ctx.jamiats.map((j) => [String(j._id), j.name]));
   const ticked = (e, a) => (a === OTHER ? Boolean(e.activityAnswers?.other) : (e.activityAnswers?.answers || []).includes(a));
   const byJc = new Map();
+  const fromDay = req.query.from || '';
+  const toDay = req.query.to || '';
   for (const e of entries) {
+    const day = dayOf(e.updatedAt);
+    if ((fromDay && day < fromDay) || (toDay && day > toDay)) continue;
     const by = e.updatedBy || e.createdBy;
     if (!by || by.role !== ROLES.JC) continue;
     const k = String(by._id);
@@ -339,7 +357,12 @@ router.get('/:token/jc-work', async (req, res) => {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('JC Work');
   ws.addRow([`${ctx.mod.title}: ${ctx.activity.name} – JC work as on ${formatDate(new Date(`${todayString()}T00:00:00Z`))}`]).font = { bold: true, size: 12 };
-  ws.addRow(['All records, each credited to the JC who saved it last. Records last saved by a Super Admin are not included.']);
+  const range =
+    from && to ? `last saved from ${formatDate(from)} to ${formatDate(to)}`
+    : from ? `last saved on or after ${formatDate(from)}`
+    : to ? `last saved on or before ${formatDate(to)}`
+    : 'all dates';
+  ws.addRow([`Records ${range}, each credited to the JC who saved it last. Records last saved by a Super Admin are not included.`]);
   ws.addRow([]);
   const head = ws.addRow(['JC Name', 'Jamiats', 'Calls done per Jamiat', ...labels, 'Total']);
   head.font = { bold: true };
