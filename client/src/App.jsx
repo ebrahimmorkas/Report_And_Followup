@@ -13,6 +13,7 @@ import AuditLog from './pages/admin/AuditLog';
 import PublicDashboard from './pages/PublicDashboard';
 import EntriesBulk from './pages/EntriesBulk';
 import Settings from './pages/admin/Settings';
+import JcWork from './pages/admin/JcWork';
 import { usePortal } from './hooks';
 
 function RequireAuth({ children, adminOnly }) {
@@ -58,6 +59,7 @@ export default function App() {
         <Route path="admin/activities" element={<RequireAuth adminOnly><Activities /></RequireAuth>} />
         <Route path="admin/masters" element={<RequireAuth adminOnly><Masters /></RequireAuth>} />
         <Route path="admin/audit" element={<RequireAuth adminOnly><AuditLog /></RequireAuth>} />
+        <Route path="admin/jc-work" element={<RequireAuth adminOnly><JcWork /></RequireAuth>} />
         <Route path="admin/settings" element={<RequireAuth adminOnly><Settings /></RequireAuth>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

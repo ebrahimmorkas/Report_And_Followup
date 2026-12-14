@@ -49,6 +49,7 @@ export default function Layout() {
           { to: '/admin/users', label: 'Users' },
           { to: '/admin/activities', label: 'Activities' },
           { to: '/admin/masters', label: 'Jamiat / Jamaat' },
+          { to: '/admin/jc-work', label: 'Download JC Work' },
           { to: '/admin/audit', label: 'Audit Log' },
           { to: '/admin/settings', label: 'Settings' },
         ]

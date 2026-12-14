@@ -24,6 +24,7 @@ import Report from './models/Report.js';
 import FollowUp from './models/FollowUp.js';
 import AuditLog from './models/AuditLog.js';
 import auditRoutes from './routes/audit.js';
+import jcWorkRoutes from './routes/jcWork.js';
 import { backfillEntries } from './models/entryActivity.js';
 import { startKeepAlive } from './utils/keepAlive.js';
 import { initRealtime } from './utils/realtime.js';
@@ -77,6 +78,7 @@ app.use('/api/ready-for-report', requireAuth, requireRole(ROLES.JC), requireShow
 app.use('/api/settings', requireAuth, settingsRoutes);
 app.use('/api/hifz', requireAuth, hifzRoutes);
 app.use('/api/audit', requireAuth, requireRole(ROLES.SUPER_ADMIN), auditRoutes);
+app.use('/api/jc-work', requireAuth, requireRole(ROLES.SUPER_ADMIN), jcWorkRoutes);
 // Public activity dashboard: no login, only a secret link the Super Admin shares.
 app.use('/api/public/dashboard', dashboardRoutes);
 app.use('/api', (req, res) => res.status(404).json({ message: 'Not found' }));
