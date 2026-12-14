@@ -8,6 +8,7 @@ import Alert from '../components/Alert';
 import Modal from '../components/Modal';
 import { SubAnswersLink } from '../components/SubActivities';
 import EntryForm from './EntryForm';
+import { EditedByCell } from '../components/EditHistory';
 import { EXPORT_LAYOUTS, KINDS } from './entryKinds';
 import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory, isMovedActivity } from '../categories';
 import { activityAllowed, allowedInJamiat, hasAccess, jamiatIdsFor } from '../access';
@@ -126,7 +127,7 @@ export default function EntriesPage({ kind }) {
   const needActivity = notFilled && !filters.activity;
 
   const hasActions = !isAdmin || showDeleted;
-  const colCount = 6 + cfg.textFields.length + (hasActions ? 1 : 0);
+  const colCount = 7 + cfg.textFields.length + (showDeleted ? 1 : 0) + (hasActions ? 1 : 0);
   const jamiats = useJamiats();
   const singleJamiat = jamiats.length === 1 ? jamiats[0] : null;
 
@@ -453,7 +454,9 @@ export default function EntriesPage({ kind }) {
               {cfg.textFields.map((f) => (
                 <th key={f.key} className="th">{f.label}</th>
               ))}
-              <th className="th">{showDeleted ? 'Deleted by' : 'Entered by'}</th>
+              <th className="th">Created by</th>
+              <th className="th">Edited by</th>
+              {showDeleted && <th className="th">Deleted by</th>}
               {hasActions && <th className="th text-right">Actions</th>}
             </tr>
           </thead>
@@ -507,19 +510,16 @@ export default function EntriesPage({ kind }) {
                     </td>
                   ))}
                   <td className="td text-xs text-slate-500">
-                    {showDeleted ? (
-                      <>
-                        <span className="text-red-600">{item.deletedBy?.name}</span>
-                        <div>{fmtDate(item.deletedAt)}</div>
-                        <div className="mt-1">Entered by {item.createdBy?.name}</div>
-                      </>
-                    ) : (
-                      <>
-                        {item.createdBy?.name}
-                        <div>{fmtDate(item.createdAt)}</div>
-                      </>
-                    )}
+                    {item.createdBy?.name}
+                    <div>{fmtDate(item.createdAt)}</div>
                   </td>
+                  <EditedByCell item={item} historyUrl={`${cfg.endpoint}/${item._id}/history`} />
+                  {showDeleted && (
+                    <td className="td text-xs text-slate-500">
+                      <span className="text-red-600">{item.deletedBy?.name}</span>
+                      <div>{fmtDate(item.deletedAt)}</div>
+                    </td>
+                  )}
                   {isAdmin && showDeleted && (
                     <td className="td whitespace-nowrap text-right">
                       <button className="text-indigo-600 hover:underline" onClick={() => onRestore(item)}>Restore</button>

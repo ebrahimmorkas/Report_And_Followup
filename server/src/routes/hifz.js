@@ -9,7 +9,7 @@ import { ROLES } from '../models/User.js';
 import { requireRole } from '../middleware/auth.js';
 import { isValidId } from '../utils/http.js';
 import { formatDate } from '../utils/dates.js';
-import { audit } from '../utils/audit.js';
+import { attachEditedAt, audit, recordHistory } from '../utils/audit.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook } from '../utils/bulkExcel.js';
 
 /**
@@ -344,7 +344,18 @@ router.get('/cases', async (req, res) => {
     HifzCase.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).populate(POPULATE).lean(),
     HifzCase.countDocuments(filter),
   ]);
+  await attachEditedAt('Hifz Case', items); // "Edited by" column: date of the last edit
   res.json({ items, total, page, limit, pages: Math.max(Math.ceil(total / limit), 1) });
+});
+
+// Edit history of one case (Super Admin: any case; JC: live cases of their Jamaats).
+router.get('/cases/:id/history', async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Case not found' });
+  const filter = { _id: req.params.id };
+  if (!isAdmin(req)) Object.assign(filter, { isDeleted: false, jamaat: { $in: await allowedJamaatIds(req) } });
+  const exists = await HifzCase.exists(filter);
+  if (!exists) return res.status(404).json({ message: 'Case not found' });
+  res.json({ history: await recordHistory('Hifz Case', exists._id) });
 });
 
 // Same layouts as the Report / Follow-up export, built on the Hifz Us Sehhat list:
@@ -359,9 +370,10 @@ const CASE_COLUMNS = [
   { header: 'Case number', key: 'caseNumber', width: 18 },
   { header: 'Case uploaded on Umoor Iqtesadiyah', key: 'uploadedOnUmoor', width: 20 },
   { header: 'Description', key: 'description', width: 50 },
-  { header: 'Entered by', key: 'createdBy', width: 22 },
-  { header: 'Entered on', key: 'createdAt', width: 13 },
-  { header: 'Last edited by', key: 'updatedBy', width: 22 },
+  { header: 'Created by', key: 'createdBy', width: 22 },
+  { header: 'Created on', key: 'createdAt', width: 13 },
+  { header: 'Edited by', key: 'updatedBy', width: 22 },
+  { header: 'Edited on', key: 'editedAt', width: 13 },
 ];
 
 router.get('/cases/export', adminOnly, async (req, res) => {
@@ -369,6 +381,7 @@ router.get('/cases/export', adminOnly, async (req, res) => {
   const filter = await buildFilter(req);
   if (!filter) return res.status(400).json({ message: 'Invalid filters' });
   const items = await HifzCase.find(filter).sort({ createdAt: 1 }).populate(POPULATE).lean();
+  await attachEditedAt('Hifz Case', items);
   const name = (v) => v?.name || '';
 
   // Jamaats to show: those with cases, plus (layout=all) every Jamaat on the list, within the Jamiat / Jamaat filter.
@@ -396,6 +409,7 @@ router.get('/cases/export', adminOnly, async (req, res) => {
     createdBy: name(c.createdBy),
     createdAt: formatDate(c.createdAt),
     updatedBy: name(c.updatedBy),
+    editedAt: c.updatedBy ? formatDate(c.editedAt || c.updatedAt) : '',
   });
 
   const wb = new ExcelJS.Workbook();

@@ -63,8 +63,10 @@ export const reportConfig = {
     { header: 'Sub Activities', key: 'subAnswers', width: 45 },
     { header: 'Extra Activities', key: 'extras', width: 40 },
     { header: 'Remarks', key: 'remarks', width: 40 },
-    { header: 'Entered By', key: 'createdBy', width: 22 },
-    { header: 'Entered On', key: 'createdAt', width: 15 },
+    { header: 'Created By', key: 'createdBy', width: 22 },
+    { header: 'Created On', key: 'createdAt', width: 15 },
+    { header: 'Edited By', key: 'editedBy', width: 22 },
+    { header: 'Edited On', key: 'editedAt', width: 15 },
   ],
   toRow: (d) => ({
     jamaat: d.jamaat?.name,
@@ -78,6 +80,8 @@ export const reportConfig = {
     remarks: d.remarks,
     createdBy: d.createdBy?.name,
     createdAt: formatDate(d.createdAt),
+    editedBy: d.updatedBy?.name || '',
+    editedAt: d.updatedBy ? formatDate(d.editedAt || d.updatedAt) : '',
   }),
 };
 

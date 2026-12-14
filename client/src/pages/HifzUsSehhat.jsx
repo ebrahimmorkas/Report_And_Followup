@@ -6,6 +6,7 @@ import { useLive } from '../live';
 import Alert from '../components/Alert';
 import Modal from '../components/Modal';
 import BulkUpload from '../components/BulkUpload';
+import { EditedByCell } from '../components/EditHistory';
 
 const emptyFilters = { jamiat: '', jamaat: '', caseRaised: '', uploadedOnUmoor: '', q: '' };
 
@@ -281,7 +282,7 @@ function Cases({ isAdmin, jamiats }) {
   };
 
   const hasActions = !isAdmin || showDeleted;
-  const colCount = 7 + (hasActions ? 1 : 0);
+  const colCount = 8 + (showDeleted ? 1 : 0) + (hasActions ? 1 : 0);
 
   return (
     <div>
@@ -363,7 +364,9 @@ function Cases({ isAdmin, jamiats }) {
               <th className="th">Case number</th>
               <th className="th">Uploaded on Umoor Iqtesadiyah</th>
               <th className="th">Description</th>
-              <th className="th">{showDeleted ? 'Deleted by' : 'Entered by'}</th>
+              <th className="th">Created by</th>
+              <th className="th">Edited by</th>
+              {showDeleted && <th className="th">Deleted by</th>}
               {hasActions && <th className="th text-right">Actions</th>}
             </tr>
           </thead>
@@ -384,19 +387,16 @@ function Cases({ isAdmin, jamiats }) {
                   <td className="td"><YesNo value={c.uploadedOnUmoor} /></td>
                   <td className="td max-w-xs whitespace-pre-wrap break-words">{c.description || dash}</td>
                   <td className="td text-xs text-slate-500">
-                    {showDeleted ? (
-                      <>
-                        <span className="text-red-600">{c.deletedBy?.name}</span>
-                        <div>{fmtDate(c.deletedAt)}</div>
-                        <div className="mt-1">Entered by {c.createdBy?.name}</div>
-                      </>
-                    ) : (
-                      <>
-                        {c.createdBy?.name}
-                        <div>{fmtDate(c.createdAt)}</div>
-                      </>
-                    )}
+                    {c.createdBy?.name}
+                    <div>{fmtDate(c.createdAt)}</div>
                   </td>
+                  <EditedByCell item={c} historyUrl={`/hifz/cases/${c._id}/history`} />
+                  {showDeleted && (
+                    <td className="td text-xs text-slate-500">
+                      <span className="text-red-600">{c.deletedBy?.name}</span>
+                      <div>{fmtDate(c.deletedAt)}</div>
+                    </td>
+                  )}
                   {isAdmin && showDeleted && (
                     <td className="td whitespace-nowrap text-right">
                       <button className="text-indigo-600 hover:underline" onClick={() => onRestore(c)}>Restore</button>

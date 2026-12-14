@@ -67,8 +67,10 @@ export const followUpConfig = {
     { header: 'Description', key: 'description', width: 40 },
     { header: 'Issues', key: 'issues', width: 40 },
     { header: 'Extra Activities', key: 'extras', width: 40 },
-    { header: 'Entered By', key: 'createdBy', width: 22 },
-    { header: 'Entered On', key: 'createdAt', width: 15 },
+    { header: 'Created By', key: 'createdBy', width: 22 },
+    { header: 'Created On', key: 'createdAt', width: 15 },
+    { header: 'Edited By', key: 'editedBy', width: 22 },
+    { header: 'Edited On', key: 'editedAt', width: 15 },
   ],
   toRow: (d) => ({
     jamaat: d.jamaat?.name,
@@ -83,6 +85,8 @@ export const followUpConfig = {
     extras: d.extraActivities.map((e) => e.name).join('\n'),
     createdBy: d.createdBy?.name,
     createdAt: formatDate(d.createdAt),
+    editedBy: d.updatedBy?.name || '',
+    editedAt: d.updatedBy ? formatDate(d.editedAt || d.updatedAt) : '',
   }),
 };
 

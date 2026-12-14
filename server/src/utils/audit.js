@@ -55,3 +55,31 @@ export async function audit(req, { action, entity, entityId = null, summary = ''
   // Live update for open screens (sent even if writing the log failed: the change itself happened).
   notifyChange(entity, entityId);
 }
+
+/** Actions that change a record after it was created (shown as "edits"). */
+const EDIT_ACTIONS = ['UPDATE', 'RESTORE'];
+
+/**
+ * When each record was last edited (Edit or Restore in the audit log).
+ * Sets `editedAt` on every item that has one (items need `_id`); others are left as they are.
+ */
+export async function attachEditedAt(entity, items) {
+  if (!items.length) return items;
+  const rows = await AuditLog.aggregate([
+    { $match: { entity, entityId: { $in: items.map((i) => i._id) }, action: { $in: EDIT_ACTIONS } } },
+    { $group: { _id: '$entityId', at: { $max: '$at' } } },
+  ]);
+  const at = new Map(rows.map((r) => [String(r._id), r.at]));
+  for (const it of items) {
+    const t = at.get(String(it._id));
+    if (t) it.editedAt = t;
+  }
+  return items;
+}
+
+/** Whole history of one record (created, edited, deleted, restored), oldest first. */
+export const recordHistory = (entity, entityId) =>
+  AuditLog.find({ entity, entityId, action: { $in: ['CREATE', 'UPDATE', 'DELETE', 'RESTORE'] } })
+    .sort({ at: 1, _id: 1 })
+    .select('at action actorName summary changes')
+    .lean();

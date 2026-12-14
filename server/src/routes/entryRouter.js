@@ -9,7 +9,7 @@ import { requireRole } from '../middleware/auth.js';
 import { isValidId } from '../utils/http.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
-import { audit } from '../utils/audit.js';
+import { attachEditedAt, audit, recordHistory } from '../utils/audit.js';
 import { publicAnswers, readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
 import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
 import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
@@ -49,6 +49,7 @@ const sheetSafe = (name) => name.replace(/[\\/?*[\]:]/g, '-').slice(0, 31) || 'S
  * `items` must be populated with ENTRY_POPULATE. `jamiat` / `jamaat` = ids the export is limited to.
  */
 export async function buildEntriesWorkbook(cfg, items, { layout = 'all', jamiat = '', jamaat = '' } = {}) {
+  await attachEditedAt(cfg.title, items); // "Edited On" column
   const withEntries = new Set(items.map((i) => String(i.jamiat?._id)));
   const jamaatsWithEntries = new Set(items.map((i) => String(i.jamaat?._id)));
   const filledOnly = layout !== 'all';
@@ -678,8 +679,22 @@ export function createEntryRouter(cfg) {
       for (const it of items) it.can = { update: can(access, 'update', it), delete: can(access, 'delete', it) };
     }
 
+    await attachEditedAt(cfg.title, items); // "Edited by" column: date of the last edit
     const total = await totalPromise;
     res.json({ items, total, page, limit, pages: Math.max(Math.ceil(total / limit), 1) });
+  });
+
+  // ---------- Edit history of one entry (Super Admin: any entry; JC: live entries they can read) ----------
+  router.get('/:id/history', async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Entry not found' });
+    const and = [{ _id: req.params.id }];
+    if (req.user.role !== ROLES.SUPER_ADMIN) {
+      and.push(NOT_DELETED, scopeFilter(await accessOf(req), 'read'));
+      if (module === 'followup') and.push(notMovedFilter(await movedActivityIds()));
+    }
+    const exists = await cfg.Model.exists({ $and: and });
+    if (!exists) return res.status(404).json({ message: 'Entry not found' });
+    res.json({ history: await recordHistory(cfg.title, exists._id) });
   });
 
   // ---------- Excel export ----------
