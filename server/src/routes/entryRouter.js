@@ -3,7 +3,8 @@ import ExcelJS from 'exceljs';
 import Jamaat from '../models/Jamaat.js';
 import Jamiat from '../models/Jamiat.js';
 import Activity, { CATEGORIES } from '../models/Activity.js';
-import { ROLES } from '../models/User.js';
+import User, { ROLES } from '../models/User.js';
+import AuditLog from '../models/AuditLog.js';
 import { requireRole } from '../middleware/auth.js';
 import { isValidId } from '../utils/http.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
@@ -176,6 +177,15 @@ export function createEntryRouter(cfg) {
   const accessOf = async (req) => (req.access ??= await getAccess(req.user, module));
 
   /**
+   * Super Admin "user" filter: ids of the entries this user ever created or edited
+   * (creator / last editor on the entry, plus every Add / Edit in the audit log).
+   */
+  async function userEntryFilter(userId) {
+    const ids = await AuditLog.distinct('entityId', { actor: userId, entity: cfg.title, action: { $in: ['CREATE', 'UPDATE'] } });
+    return { $or: [{ createdBy: userId }, { updatedBy: userId }, { _id: { $in: ids.filter(Boolean) } }] };
+  }
+
+  /**
    * Builds the Mongo filter from query params. A JC only gets entries of full Jamiats, plus entries
    * of limited grants that include Read. Excludes deleted entries.
    */
@@ -188,6 +198,11 @@ export function createEntryRouter(cfg) {
     }
 
     const and = [];
+    // Super Admin only: entries created or edited by one user.
+    if (req.user.role === ROLES.SUPER_ADMIN && req.query.user) {
+      if (!isValidId(req.query.user)) return null;
+      and.push(await userEntryFilter(req.query.user));
+    }
     if (req.user.role !== ROLES.SUPER_ADMIN) {
       const access = await accessOf(req);
       if (jamiat && !visibleJamiats(access).includes(String(jamiat))) return null;
@@ -382,6 +397,13 @@ export function createEntryRouter(cfg) {
     let jamiats = await Jamiat.find(jamiat ? { _id: jamiat, isActive: true } : { isActive: true }).lean();
     if (isJC) {
       const access = await accessOf(req);
+      jamiats = jamiats.filter((j) => canReadActivityIn(access, j._id, act));
+    } else if (req.query.user) {
+      // Super Admin picked a user: only the Jamiats that user can read this activity in (full + limited shared).
+      if (!isValidId(req.query.user)) return { error: 'Invalid filters' };
+      const target = await User.findById(req.query.user).select('jamiats limitedAccess').lean();
+      if (!target) return { error: 'User not found' };
+      const access = await getAccess(target, module);
       jamiats = jamiats.filter((j) => canReadActivityIn(access, j._id, act));
     }
     const jamiatName = new Map(jamiats.map((j) => [String(j._id), j.name]));

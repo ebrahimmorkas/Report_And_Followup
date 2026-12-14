@@ -13,7 +13,7 @@ import { CATEGORIES, CATEGORY_STYLE, entryCategory, groupByCategory, isMovedActi
 import { activityAllowed, allowedInJamiat, hasAccess, jamiatIdsFor } from '../access';
 import { useLive } from '../live';
 
-const emptyFilters = { q: '', jamiat: '', jamaat: '', category: '', activity: '', from: '', to: '' };
+const emptyFilters = { q: '', user: '', jamiat: '', jamaat: '', category: '', activity: '', from: '', to: '' };
 
 function SortHeader({ label, sortKey, sort, onSort }) {
   const active = sort.key === sortKey;
@@ -137,6 +137,23 @@ export default function EntriesPage({ kind }) {
   }, [singleJamiat, filters.jamiat]);
 
   const jamaats = useJamaats(filters.jamiat);
+  // Super Admin: JCs (active + inactive) for the "user" filter.
+  const [jcUsers, setJcUsers] = useState([]);
+  const loadUsers = useCallback(() => {
+    if (!isAdmin) return;
+    api
+      .get('/users')
+      .then(({ users }) =>
+        setJcUsers(
+          users
+            .filter((u) => u.role === 'JC')
+            .sort((a, b) => (a.isActive === b.isActive ? a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) : a.isActive ? -1 : 1))
+        )
+      )
+      .catch(() => setJcUsers([]));
+  }, [isAdmin]);
+  useEffect(() => loadUsers(), [loadUsers]);
+  useLive(['users'], loadUsers);
   const activities = useActivities(cfg.activityType);
   // JC Follow-up tab: moved activities live only in "Ready for Report".
   const hideMoved = !isAdmin && kind === 'followup';
@@ -155,8 +172,8 @@ export default function EntriesPage({ kind }) {
     if (!silent) setLoading(true);
     try {
       if (view === 'notFilled') {
-        const { q, jamiat, jamaat, activity, from, to } = filters;
-        setData(await api.get(`${cfg.endpoint}/not-filled${qs({ q, jamiat, jamaat, activity, from, to, page, limit: 20 })}`));
+        const { q, user: byUser, jamiat, jamaat, activity, from, to } = filters;
+        setData(await api.get(`${cfg.endpoint}/not-filled${qs({ q, user: byUser, jamiat, jamaat, activity, from, to, page, limit: 20 })}`));
       } else {
         setData(await api.get(`${cfg.endpoint}${qs({ ...filters, page, limit: 20, deleted: showDeleted ? 'true' : '', sortBy: sort.key, sortDir: sort.dir })}`));
       }
@@ -172,7 +189,7 @@ export default function EntriesPage({ kind }) {
   }, [load]);
 
   // Someone added / edited / deleted an entry, or access / activities changed: refresh in place.
-  useLive(['entries', 'activities', 'masters', 'me'], () => load(true));
+  useLive(['entries', 'activities', 'masters', 'me', 'users'], () => load(true));
 
   const setFilter = (key) => (e) => {
     const value = e.target.value;
@@ -220,8 +237,8 @@ export default function EntriesPage({ kind }) {
   const onExportNotFilled = async () => {
     setExporting(true);
     try {
-      const { q, jamiat, jamaat, activity, from, to } = filters;
-      await download(`${cfg.endpoint}/not-filled/export${qs({ q, jamiat, jamaat, activity, from, to })}`, 'Not_filled.xlsx');
+      const { q, user: byUser, jamiat, jamaat, activity, from, to } = filters;
+      await download(`${cfg.endpoint}/not-filled/export${qs({ q, user: byUser, jamiat, jamaat, activity, from, to })}`, 'Not_filled.xlsx');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -323,8 +340,8 @@ export default function EntriesPage({ kind }) {
         </div>
       </div>
 
-      <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-7">
-        <div className="relative sm:col-span-2 lg:col-span-7">
+      <div className={`card mb-4 grid gap-3 p-4 sm:grid-cols-2 ${isAdmin ? 'lg:grid-cols-8' : 'lg:grid-cols-7'}`}>
+        <div className={`relative sm:col-span-2 ${isAdmin ? 'lg:col-span-8' : 'lg:col-span-7'}`}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true">
             <circle cx="11" cy="11" r="7" />
             <path d="M20 20l-3.5-3.5" />
@@ -338,6 +355,21 @@ export default function EntriesPage({ kind }) {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+        {isAdmin && (
+          <select
+            className="input"
+            value={filters.user}
+            onChange={setFilter('user')}
+            title={notFilled ? 'Only Jamaats of the Jamiats assigned to this user' : 'Entries created or edited by this user'}
+          >
+            <option value="">All Users</option>
+            {jcUsers.map((u) => (
+              <option key={u._id} value={u._id}>
+                {u.name} ({u.mobile}){u.isActive ? '' : ' (inactive)'}
+              </option>
+            ))}
+          </select>
+        )}
         <select className="input" value={filters.jamiat} onChange={setFilter('jamiat')} disabled={!!singleJamiat}>
           {!singleJamiat && <option value="">All Jamiats</option>}
           {jamiats.map((j) => (
