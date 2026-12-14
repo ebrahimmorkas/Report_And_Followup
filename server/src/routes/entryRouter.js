@@ -475,11 +475,13 @@ export function createEntryRouter(cfg) {
     res.end();
   });
 
-  // ---------- Bulk (Follow-up only): one Jamiat + one listed activity, every active Jamaat in one table ----------
-  // Only the main answers (no "Other"), date, description, issues and extra activities are edited here.
+  // ---------- Bulk: one Jamiat + one listed activity, every active Jamaat in one table ----------
+  // Only the main answers (no "Other"), date, text fields (Follow-up: description, issues; Report: remarks)
+  // and extra activities (Report: with dates) are edited here.
   // "Other" and sub activity answers already on an entry are kept as they are.
-  if (module === 'followup') {
+  {
     const BULK_MAX = 1000;
+    const isReport = module === 'report';
     const bulkKey = (activity) => `a:${activity._id}`;
 
     async function bulkContext(req, jamiatId, activityId) {
@@ -491,7 +493,11 @@ export function createEntryRouter(cfg) {
       const activity = await findListedActivity(activityId);
       if (!activity) return { error: 'Activity not found or not available here' };
       if ((await movedActivityIds()).some((id) => String(id) === String(activity._id))) {
-        return { error: 'This activity has been moved to Report. Its follow-ups are in "Ready for Report".' };
+        return {
+          error: isReport
+            ? 'This activity has been moved to Report. Its reports are added from "Ready for Report".'
+            : 'This activity has been moved to Report. Its follow-ups are in "Ready for Report".',
+        };
       }
       return { access, jamiat, activity };
     }
@@ -502,9 +508,8 @@ export function createEntryRouter(cfg) {
       [cfg.dateField]: e[cfg.dateField],
       activityAnswers: e.activityAnswers || null,
       hasSubAnswers: Boolean(e.subAnswers?.length),
-      description: e.description || '',
-      issues: e.issues || '',
-      extraActivities: (e.extraActivities || []).map((x) => ({ name: x.name })),
+      ...(isReport ? { remarks: e.remarks || '' } : { description: e.description || '', issues: e.issues || '' }),
+      extraActivities: (e.extraActivities || []).map((x) => (isReport ? { name: x.name, date: x.date } : { name: x.name })),
     });
 
     router.get('/bulk', jcOnly, async (req, res) => {
@@ -526,7 +531,7 @@ export function createEntryRouter(cfg) {
       });
       res.json({
         jamiat: { _id: jamiat._id, name: jamiat.name },
-        activity: { _id: activity._id, name: activity.name, category: activity.category, answers: publicAnswers(activity.answers), followUpDate: activity.followUpDate || null },
+        activity: { _id: activity._id, name: activity.name, category: activity.category, answers: publicAnswers(activity.answers), defaultDate: (isReport ? activity.reportDate : activity.followUpDate) || null },
         rows,
       });
     });
@@ -566,8 +571,7 @@ export function createEntryRouter(cfg) {
             jamaat: jamaatId,
             activity: String(activity._id),
             [cfg.dateField]: row[cfg.dateField],
-            description: row.description,
-            issues: row.issues,
+            ...(isReport ? { remarks: row.remarks } : { description: row.description, issues: row.issues }),
             extraActivities: row.extraActivities,
             // "Other" (and its text) and sub activity answers already on the entry are kept.
             activityAnswers: {

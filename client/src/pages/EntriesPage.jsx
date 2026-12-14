@@ -95,8 +95,8 @@ export default function EntriesPage({ kind }) {
   // A JC needs a full Jamiat or an active limited grant for this module.
   const noAccess = !isAdmin && !hasAccess(user, cfg.activityType);
   const canCreate = !isAdmin && jamiatIdsFor(user, cfg.activityType, 'create').size > 0;
-  // Follow-up Bulk: JCs who can add or edit follow-ups.
-  const canBulk = kind === 'followup' && !isAdmin && (canCreate || jamiatIdsFor(user, cfg.activityType, 'update').size > 0);
+  // Report / Follow-up Bulk: JCs who can add or edit entries here.
+  const canBulk = !isAdmin && (canCreate || jamiatIdsFor(user, cfg.activityType, 'update').size > 0);
 
   const portal = usePortal();
   const hidden = !isAdmin && !(kind === 'report' ? portal.showReport : portal.showFollowUp);
@@ -329,7 +329,7 @@ export default function EntriesPage({ kind }) {
             </button>
           )}
           {canBulk && (
-            <Link to="/follow-up/bulk" className="btn-secondary">
+            <Link to={kind === 'report' ? '/report/bulk' : '/follow-up/bulk'} className="btn-secondary">
               Bulk
             </Link>
           )}

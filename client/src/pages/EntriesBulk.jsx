@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, qs, toInputDate } from '../api';
+import { api, qs, toInputDate, todayInput } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { useActivities, useJamiats, usePortal } from '../hooks';
 import NotAvailable from '../components/NotAvailable';
@@ -9,26 +9,58 @@ import { groupByCategory, isMovedActivity } from '../categories';
 import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
 
 /**
- * Follow-up Bulk: pick a Jamiat and an activity, then fill or edit every Jamaat in one table and save all
- * changed rows at once. Only the activity's own answers (no "Other"), date, description, issues and extra
- * activities are edited here; "Other" and sub activity answers already on an entry are kept by the server.
+ * Report / Follow-up Bulk: pick a Jamiat and an activity, then fill or edit every Jamaat in one table and save
+ * all changed rows at once. Only the activity's own answers (no "Other"), date, text fields (Follow-up:
+ * description, issues; Report: remarks) and extra activities (Report: with dates) are edited here;
+ * "Other" and sub activity answers already on an entry are kept by the server.
  */
 
-/** Draft of one row from the server's row (new rows get the activity's default Follow-up date). */
-function toDraft(row, defaultDate) {
+const BULK = {
+  followup: {
+    title: 'Follow-up',
+    path: '/follow-up',
+    endpoint: '/followups',
+    module: 'followup',
+    dateField: 'plannedDate',
+    dateLabel: 'Planned date',
+    texts: [
+      { key: 'description', label: 'Description' },
+      { key: 'issues', label: 'Issues' },
+    ],
+    extraDates: false,
+    noFuture: false,
+  },
+  report: {
+    title: 'Report',
+    path: '/report',
+    endpoint: '/reports',
+    module: 'report',
+    dateField: 'conductedDate',
+    dateLabel: 'Conducted date',
+    texts: [{ key: 'remarks', label: 'Remarks' }],
+    extraDates: true, // every extra activity needs a name and a date
+    noFuture: true, // "report = event completed"
+  },
+};
+
+/** Draft of one row from the server's row (new rows get the activity's default date). */
+function toDraft(cfg, row, defaultDate) {
   const e = row.entry;
   return {
-    plannedDate: e ? toInputDate(e.plannedDate) : toInputDate(defaultDate),
+    date: e ? toInputDate(e[cfg.dateField]) : toInputDate(defaultDate),
     answers: e?.activityAnswers?.answers || [],
-    description: e?.description || '',
-    issues: e?.issues || '',
-    extras: (e?.extraActivities || []).map((x) => x.name),
+    ...Object.fromEntries(cfg.texts.map((t) => [t.key, e?.[t.key] || ''])),
+    extras: (e?.extraActivities || []).map((x) => ({ name: x.name, date: toInputDate(x.date) })),
   };
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const cleanExtras = (list) => list.map((x) => x.trim()).filter(Boolean);
-const comparable = (d) => ({ ...d, description: d.description.trim(), issues: d.issues.trim(), extras: cleanExtras(d.extras) });
+const cleanExtras = (list) => list.map((x) => ({ name: x.name.trim(), date: x.date || '' })).filter((x) => x.name || x.date);
+const comparable = (cfg, d) => ({
+  ...d,
+  ...Object.fromEntries(cfg.texts.map((t) => [t.key, d[t.key].trim()])),
+  extras: cleanExtras(d.extras),
+});
 
 /** Multi-select dropdown with checkboxes (answers of the main activity). */
 function MultiSelect({ options, value, onChange, disabled }) {
@@ -110,19 +142,17 @@ function MultiSelect({ options, value, onChange, disabled }) {
   );
 }
 
-/** Extra activities of one row: one input per activity, + Add, ×. */
-function ExtrasInput({ value, onChange, disabled }) {
+/** Extra activities of one row: one input per activity (Report: plus its date), + Add, ×. */
+function ExtrasInput({ value, onChange, disabled, withDate }) {
+  const setAt = (i, key, v) => onChange(value.map((x, j) => (j === i ? { ...x, [key]: v } : x)));
   return (
     <div className="space-y-1">
       {value.map((x, i) => (
         <div key={i} className="flex gap-1">
-          <input
-            className="input !py-1"
-            value={x}
-            disabled={disabled}
-            placeholder="Activity name"
-            onChange={(e) => onChange(value.map((v, j) => (j === i ? e.target.value : v)))}
-          />
+          <input className="input !py-1" value={x.name} disabled={disabled} placeholder="Activity name" onChange={(e) => setAt(i, 'name', e.target.value)} />
+          {withDate && (
+            <input type="date" className="input !w-36 !py-1" value={x.date} max={todayInput()} disabled={disabled} title="Date" onChange={(e) => setAt(i, 'date', e.target.value)} />
+          )}
           {!disabled && (
             <button type="button" className="px-1 text-lg leading-none text-slate-400 hover:text-red-600" title="Remove" onClick={() => onChange(value.filter((_, j) => j !== i))}>
               ×
@@ -131,7 +161,7 @@ function ExtrasInput({ value, onChange, disabled }) {
         </div>
       ))}
       {!disabled && (
-        <button type="button" className="text-xs font-medium text-indigo-600 hover:underline" onClick={() => onChange([...value, ''])}>
+        <button type="button" className="text-xs font-medium text-indigo-600 hover:underline" onClick={() => onChange([...value, { name: '', date: '' }])}>
           + Add extra activity
         </button>
       )}
@@ -139,15 +169,16 @@ function ExtrasInput({ value, onChange, disabled }) {
   );
 }
 
-export default function FollowUpBulk() {
+export default function EntriesBulk({ kind }) {
+  const cfg = BULK[kind];
   const { user } = useAuth();
   const portal = usePortal();
   const usable = useMemo(() => {
-    const ids = new Set([...jamiatIdsFor(user, 'followup', 'create'), ...jamiatIdsFor(user, 'followup', 'update')]);
+    const ids = new Set([...jamiatIdsFor(user, cfg.module, 'create'), ...jamiatIdsFor(user, cfg.module, 'update')]);
     return ids;
-  }, [user]);
+  }, [user, cfg.module]);
   const jamiats = useJamiats({ activeOnly: true }).filter((j) => usable.has(String(j._id)));
-  const allActivities = useActivities('followup', { activeOnly: true });
+  const allActivities = useActivities(cfg.module, { activeOnly: true });
 
   const [jamiat, setJamiat] = useState('');
   const [activity, setActivity] = useState('');
@@ -164,20 +195,26 @@ export default function FollowUpBulk() {
     if (!jamiat && jamiats.length === 1) setJamiat(jamiats[0]._id);
   }, [jamiats, jamiat]);
 
-  // Activities usable in the Jamiat (create or update), not moved to Report.
+  // Activities usable in the Jamiat (create or update), not moved to Report
+  // (Follow-up: those follow-ups are in Ready for Report; Report: those reports come only from Ready for Report).
   const activities = useMemo(() => {
-    const create = allowedInJamiat(user, 'followup', 'create', jamiat);
-    const update = allowedInJamiat(user, 'followup', 'update', jamiat);
+    const create = allowedInJamiat(user, cfg.module, 'create', jamiat);
+    const update = allowedInJamiat(user, cfg.module, 'update', jamiat);
     return allActivities.filter((a) => !isMovedActivity(a) && (activityAllowed(create, a) || activityAllowed(update, a)));
-  }, [allActivities, user, jamiat]);
+  }, [allActivities, user, jamiat, cfg.module]);
 
   const original = useMemo(() => {
     if (!data) return {};
-    return Object.fromEntries(data.rows.map((r) => [r.jamaat._id, toDraft(r, data.activity.followUpDate)]));
-  }, [data]);
+    return Object.fromEntries(data.rows.map((r) => [r.jamaat._id, toDraft(cfg, r, data.activity.defaultDate)]));
+  }, [data, cfg]);
   const changedIds = useMemo(
-    () => (data ? data.rows.filter((r) => r.canSave && drafts[r.jamaat._id] && !same(comparable(drafts[r.jamaat._id]), comparable(original[r.jamaat._id]))).map((r) => r.jamaat._id) : []),
-    [data, drafts, original]
+    () =>
+      data
+        ? data.rows
+            .filter((r) => r.canSave && drafts[r.jamaat._id] && !same(comparable(cfg, drafts[r.jamaat._id]), comparable(cfg, original[r.jamaat._id])))
+            .map((r) => r.jamaat._id)
+        : [],
+    [data, drafts, original, cfg]
   );
   const dirty = changedIds.length > 0;
 
@@ -201,16 +238,16 @@ export default function FollowUpBulk() {
     setLoading(true);
     setError('');
     try {
-      const d = await api.get(`/followups/bulk${qs({ jamiat: jamiatId, activity: activityId })}`);
+      const d = await api.get(`${cfg.endpoint}/bulk${qs({ jamiat: jamiatId, activity: activityId })}`);
       setData(d);
-      setDrafts(Object.fromEntries(d.rows.map((r) => [r.jamaat._id, keep[r.jamaat._id] || toDraft(r, d.activity.followUpDate)])));
+      setDrafts(Object.fromEntries(d.rows.map((r) => [r.jamaat._id, keep[r.jamaat._id] || toDraft(cfg, r, d.activity.defaultDate)])));
     } catch (e) {
       setData(null);
       setError(e.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [cfg]);
 
   const confirmDiscard = () => !dirty || window.confirm('You have unsaved changes in the table. Discard them?');
   const pick = (nextJamiat, nextActivity) => {
@@ -238,15 +275,14 @@ export default function FollowUpBulk() {
       return {
         jamaat: id,
         entry: row.entry?._id || null,
-        plannedDate: d.plannedDate,
+        [cfg.dateField]: d.date,
         answers: d.answers,
-        description: d.description,
-        issues: d.issues,
-        extraActivities: cleanExtras(d.extras).map((name) => ({ name })),
+        ...Object.fromEntries(cfg.texts.map((t) => [t.key, d[t.key]])),
+        extraActivities: cleanExtras(d.extras).map((x) => (cfg.extraDates ? x : { name: x.name })),
       };
     });
     try {
-      const res = await api.post('/followups/bulk', { jamiat, activity, rows });
+      const res = await api.post(`${cfg.endpoint}/bulk`, { jamiat, activity, rows });
       const failed = res.results.filter((r) => !r.ok);
       const errs = Object.fromEntries(failed.map((r) => [String(r.jamaat), r.error]));
       setErrors(errs);
@@ -260,7 +296,7 @@ export default function FollowUpBulk() {
     }
   };
 
-  if (portal.loaded && !portal.showFollowUp) return <NotAvailable title="Follow-up" />;
+  if (portal.loaded && !(kind === 'report' ? portal.showReport : portal.showFollowUp)) return <NotAvailable title={cfg.title} />;
 
   const term = search.trim().toLowerCase();
   const rows = data ? data.rows.filter((r) => !term || r.jamaat.name.toLowerCase().includes(term)) : [];
@@ -271,17 +307,17 @@ export default function FollowUpBulk() {
     <div className="pb-24">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Follow-up – Bulk</h1>
+          <h1 className="text-xl font-semibold">{cfg.title} – Bulk</h1>
           <p className="text-sm text-slate-500">Fill or edit every Jamaat of a Jamiat for one activity, then save all changes at once.</p>
         </div>
         <Link
-          to="/follow-up"
+          to={cfg.path}
           className="btn-secondary"
           onClick={(e) => {
             if (!confirmDiscard()) e.preventDefault();
           }}
         >
-          ← Back to Follow-up
+          ← Back to {cfg.title}
         </Link>
       </div>
 
@@ -323,7 +359,7 @@ export default function FollowUpBulk() {
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-slate-600">
               <b>{data.activity.name}</b> in <b>{data.jamiat.name}</b>: {data.rows.length} Jamaats, {filledCount} already filled.
-              {data.activity.followUpDate && <> New rows start with the date {toInputDate(data.activity.followUpDate).split('-').reverse().join('-')}.</>}
+              {data.activity.defaultDate && <> New rows start with the date {toInputDate(data.activity.defaultDate).split('-').reverse().join('-')}.</>}
             </p>
             <input type="search" className="input max-w-xs" placeholder="Search Jamaat" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search Jamaat" />
           </div>
@@ -333,11 +369,12 @@ export default function FollowUpBulk() {
                 <tr>
                   <th className="th w-10">#</th>
                   <th className="th min-w-[150px]">Jamaat</th>
-                  <th className="th min-w-[150px]">Planned date *</th>
+                  <th className="th min-w-[150px]">{cfg.dateLabel} *</th>
                   <th className="th min-w-[200px]">Answers</th>
-                  <th className="th min-w-[180px]">Description</th>
-                  <th className="th min-w-[180px]">Issues</th>
-                  <th className="th min-w-[190px]">Extra activities</th>
+                  {cfg.texts.map((t) => (
+                    <th key={t.key} className="th min-w-[180px]">{t.label}</th>
+                  ))}
+                  <th className={`th ${cfg.extraDates ? 'min-w-[320px]' : 'min-w-[190px]'}`}>Extra activities{cfg.extraDates && ' (name + date)'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -363,7 +400,7 @@ export default function FollowUpBulk() {
                           {changed && <span className="badge bg-amber-100 text-amber-800">Changed</span>}
                         </div>
                         {r.entry?.customActivity && (
-                          <p className="mt-1 text-xs text-slate-500">Done as new activity “{r.entry.customActivity}”. Edit it from the Follow-up list.</p>
+                          <p className="mt-1 text-xs text-slate-500">Done as new activity “{r.entry.customActivity}”. Edit it from the {cfg.title} list.</p>
                         )}
                         {locked && !r.entry?.customActivity && <p className="mt-1 text-xs text-slate-500">Your access does not allow saving here.</p>}
                         {aa?.other && (
@@ -375,26 +412,32 @@ export default function FollowUpBulk() {
                         {err && <p className="mt-1 text-xs font-medium text-red-700">{err}</p>}
                       </td>
                       <td className="td">
-                        <input type="date" className="input !py-1" value={d.plannedDate} disabled={locked} onChange={(e) => setField(id, 'plannedDate', e.target.value)} />
+                        <input
+                          type="date"
+                          className="input !py-1"
+                          value={d.date}
+                          max={cfg.noFuture ? todayInput() : undefined}
+                          disabled={locked}
+                          onChange={(e) => setField(id, 'date', e.target.value)}
+                        />
                       </td>
                       <td className="td">
                         <MultiSelect options={answerOptions} value={d.answers} disabled={locked} onChange={(v) => setField(id, 'answers', v)} />
                       </td>
+                      {cfg.texts.map((t) => (
+                        <td key={t.key} className="td">
+                          <textarea className="input !py-1" rows={2} value={d[t.key]} disabled={locked} onChange={(e) => setField(id, t.key, e.target.value)} />
+                        </td>
+                      ))}
                       <td className="td">
-                        <textarea className="input !py-1" rows={2} value={d.description} disabled={locked} onChange={(e) => setField(id, 'description', e.target.value)} />
-                      </td>
-                      <td className="td">
-                        <textarea className="input !py-1" rows={2} value={d.issues} disabled={locked} onChange={(e) => setField(id, 'issues', e.target.value)} />
-                      </td>
-                      <td className="td">
-                        <ExtrasInput value={d.extras} disabled={locked} onChange={(v) => setField(id, 'extras', v)} />
+                        <ExtrasInput value={d.extras} withDate={cfg.extraDates} disabled={locked} onChange={(v) => setField(id, 'extras', v)} />
                       </td>
                     </tr>
                   );
                 })}
                 {!rows.length && (
                   <tr>
-                    <td colSpan={7} className="td py-8 text-center text-slate-400">{data.rows.length ? 'No Jamaat matches the search' : 'This Jamiat has no active Jamaats'}</td>
+                    <td colSpan={5 + cfg.texts.length} className="td py-8 text-center text-slate-400">{data.rows.length ? 'No Jamaat matches the search' : 'This Jamiat has no active Jamaats'}</td>
                   </tr>
                 )}
               </tbody>
@@ -406,7 +449,7 @@ export default function FollowUpBulk() {
             <div className="mx-auto flex max-w-7xl items-center justify-end gap-3 px-4 py-3">
               <span className="mr-auto text-sm text-slate-600">
                 {dirty ? `${changedIds.length} row(s) changed` : 'No changes'}
-                <span className="ml-2 text-xs text-slate-400">Only changed rows are saved. A row needs a Planned date.</span>
+                <span className="ml-2 text-xs text-slate-400">Only changed rows are saved. A row needs a {cfg.dateLabel}{cfg.noFuture && ' (not in the future)'}{cfg.extraDates && '; each extra activity needs a name and a date'}.</span>
               </span>
               <button
                 type="button"

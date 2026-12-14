@@ -5,7 +5,7 @@ import { requireRole } from '../middleware/auth.js';
 import { ROLES } from '../models/User.js';
 import { isValidId } from '../utils/http.js';
 import { audit } from '../utils/audit.js';
-import { formatDate, parseDateOnly } from '../utils/dates.js';
+import { formatDate, parseDateOnly, todayString } from '../utils/dates.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook, yesNo as yesNoCell } from '../utils/bulkExcel.js';
 import {
   answerDefsText,
@@ -66,6 +66,15 @@ function readBody(body = {}) {
       if (!data.followUpDate) return { error: 'Invalid Follow-up date' };
     }
   }
+  // Optional default Report (conducted) date ('' clears it; left unchanged when not sent). Not in the future.
+  if (body.reportDate !== undefined) {
+    if (body.reportDate === '' || body.reportDate === null) data.reportDate = null;
+    else {
+      data.reportDate = parseDateOnly(body.reportDate);
+      if (!data.reportDate) return { error: 'Invalid Report date' };
+      if (String(body.reportDate).slice(0, 10) > todayString()) return { error: 'Report date cannot be in the future' };
+    }
+  }
   // Optional sub activities with their answers (left unchanged when not sent).
   if (body.subActivities !== undefined) {
     const { subActivities, error } = readSubActivityDefs(body.subActivities);
@@ -76,7 +85,7 @@ function readBody(body = {}) {
 }
 
 const yesNo = (v) => (v ? 'Yes' : 'No');
-const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), 'Sub Activities': subActivityDefsText(a.subActivities), 'Follow-up Date': formatDate(a.followUpDate) });
+const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), 'Sub Activities': subActivityDefsText(a.subActivities), 'Follow-up Date': formatDate(a.followUpDate), 'Report Date': formatDate(a.reportDate) });
 
 function duplicate(res, e) {
   if (e.code === 11000) return res.status(409).json({ message: 'An activity with this name already exists' });

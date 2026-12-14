@@ -35,6 +35,8 @@ const activitySchema = new mongoose.Schema(
     dashboardEnabled: { type: Boolean, default: false },
     // Optional Follow-up "planned date" set by the Super Admin; pre-fills new rows in Follow-up Bulk.
     followUpDate: { type: Date, default: null },
+    // Optional Report "conducted date" set by the Super Admin; pre-fills new rows in Report Bulk (not in the future).
+    reportDate: { type: Date, default: null },
   },
   { timestamps: true }
 );
