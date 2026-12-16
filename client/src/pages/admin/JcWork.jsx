@@ -1,3 +1,5 @@
+import { Download, FileSpreadsheet } from 'lucide-react';
+import PageHeader from '../../components/PageHeader';
 import { useEffect, useMemo, useState } from 'react';
 import { api, download, qs } from '../../api';
 import Alert from '../../components/Alert';
@@ -100,8 +102,8 @@ export default function JcWork() {
 
   return (
     <div className="max-w-5xl">
-      <h1 className="text-xl font-semibold">Download JC Work</h1>
-      <p className="mb-4 text-sm text-slate-500">
+      <PageHeader icon={Download} title="Download JC Work" />
+      <p className="-mt-3 mb-5 text-sm leading-relaxed text-slate-500">
         Excel with one sheet per JC and one section per activity: Jamiat, No. of Jamaats and the Jamaat names. A record counts for every
         JC who created it or edited it later (Report and Follow-up together, including “Other” entries done in place of the activity).
         Records saved by a Super Admin and deleted records are left out. Only JCs who worked on at least one chosen activity get a sheet.
@@ -164,7 +166,7 @@ export default function JcWork() {
                     : 'No dates: all time.'}
             </p>
             <button type="button" className="btn-primary" disabled={busy} onClick={onDownload}>
-              {busy ? 'Preparing…' : 'Download Excel'}
+              <FileSpreadsheet /> {busy ? 'Preparing…' : 'Download Excel'}
             </button>
           </div>
         </>

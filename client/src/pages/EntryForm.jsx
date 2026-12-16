@@ -179,7 +179,7 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
       </div>
 
       {isOther && (
-        <div className="grid gap-4 rounded-md border border-indigo-200 bg-indigo-50/50 p-3 sm:grid-cols-3">
+        <div className="grid gap-4 rounded-md border border-brand-200 bg-brand-50/50 p-3 sm:grid-cols-3">
           <div>
             <label className="label">New activity name *</label>
             <input

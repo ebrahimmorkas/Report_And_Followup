@@ -1,3 +1,5 @@
+import { Settings as SettingsIcon } from 'lucide-react';
+import PageHeader from '../../components/PageHeader';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import Alert from '../../components/Alert';
@@ -55,20 +57,19 @@ export default function Settings() {
 
   return (
     <div className="max-w-2xl">
-      <h1 className="text-xl font-semibold">Settings</h1>
-      <p className="mb-4 text-sm text-slate-500">What JCs see in their portal. Nothing is deleted: turning a tab back on shows all its data again.</p>
+      <PageHeader icon={SettingsIcon} title="Settings" subtitle="What JCs see in their portal. Nothing is deleted: turning a tab back on shows all its data again." />
       <Alert>{error}</Alert>
-      {notice && <div className="mb-3 rounded-md bg-emerald-50 p-3 text-sm text-emerald-700">{notice}</div>}
+      <Alert type="success">{notice}</Alert>
       {!form ? (
         <p className="card p-6 text-sm text-slate-500">Loading…</p>
       ) : (
         <form onSubmit={onSave} className="card divide-y divide-slate-100">
-          <div className="px-5 py-3 text-sm font-semibold text-slate-700">JC portal</div>
+          <div className="px-5 py-4 text-sm font-bold text-slate-800">JC portal</div>
           {options.map((o) => (
             <label key={o.key} className="flex cursor-pointer items-start gap-3 px-5 py-4">
               <input
                 type="checkbox"
-                className="mt-1"
+                className="switch mt-0.5"
                 checked={form[o.key]}
                 onChange={(e) => {
                   setForm((f) => ({ ...f, [o.key]: e.target.checked }));

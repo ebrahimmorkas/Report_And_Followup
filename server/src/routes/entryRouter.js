@@ -7,7 +7,7 @@ import User, { ROLES } from '../models/User.js';
 import AuditLog from '../models/AuditLog.js';
 import { requireRole } from '../middleware/auth.js';
 import { isValidId } from '../utils/http.js';
-import { parseDateOnly, formatDate } from '../utils/dates.js';
+import { parseDateOnly, formatDate, todayString } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
 import { attachEditedAt, audit, recordHistory } from '../utils/audit.js';
 import { publicAnswers, readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
@@ -447,6 +447,34 @@ export function createEntryRouter(cfg) {
   }
 
   // ---------- Not filled (Jamaats without an entry for one activity) ----------
+  /**
+   * Home dashboard / list page tiles: counts of the entries the user can see (same filters and access as the list).
+   * thisMonth / last7 go by when the entry was saved (createdAt), in India time.
+   */
+  router.get('/summary', async (req, res) => {
+    const filter = await buildFilter(req);
+    if (!filter) return res.status(400).json({ message: 'Invalid filters' });
+    const IST_MS = 330 * 60 * 1000;
+    const monthStart = new Date(new Date(`${todayString().slice(0, 7)}-01T00:00:00.000Z`).getTime() - IST_MS);
+    const weekStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const within = (extra) => ({ $and: [filter, extra] });
+
+    const activityIds = {};
+    for (const a of await Activity.find().select('category').lean()) (activityIds[a.category] ||= []).push(a._id);
+
+    const [total, thisMonth, last7, jamaats, byCategory, recent] = await Promise.all([
+      cfg.Model.countDocuments(filter),
+      cfg.Model.countDocuments(within({ createdAt: { $gte: monthStart } })),
+      cfg.Model.countDocuments(within({ createdAt: { $gte: weekStart } })),
+      cfg.Model.distinct('jamaat', filter).then((ids) => ids.length),
+      Promise.all(
+        CATEGORIES.map(async (c) => ({ category: c, count: await cfg.Model.countDocuments(within(categoryFilter(c, activityIds[c] || []))) }))
+      ),
+      cfg.Model.find(filter).sort({ createdAt: -1 }).limit(Math.min(parseInt(req.query.recent, 10) || 8, 20)).populate(POPULATE).lean(),
+    ]);
+    res.json({ total, thisMonth, last7, jamaats, byCategory, recent });
+  });
+
   router.get('/not-filled', async (req, res) => {
     const { error, activity, items, total } = await notFilled(req);
     if (error) return res.status(400).json({ message: error });

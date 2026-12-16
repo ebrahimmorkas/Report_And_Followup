@@ -1,3 +1,5 @@
+import { ChevronLeft, ChevronRight, RotateCcw, ScrollText } from 'lucide-react';
+import PageHeader from '../../components/PageHeader';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, qs } from '../../api';
 import Alert from '../../components/Alert';
@@ -105,10 +107,7 @@ export default function AuditLog() {
 
   return (
     <div>
-      <div className="mb-4">
-        <h1 className="text-xl font-semibold">Audit Log</h1>
-        <p className="text-sm text-slate-500">Every change in the system: who did it, when, and the previous and new values</p>
-      </div>
+      <PageHeader icon={ScrollText} title="Audit Log" subtitle="Every change in the system: who did it, when, and the previous and new values" />
 
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
         <select className="input" value={filters.entity} onChange={setFilter('entity')}>
@@ -133,7 +132,7 @@ export default function AuditLog() {
             setPage(1);
           }}
         >
-          Reset
+          <RotateCcw /> Reset
         </button>
       </div>
 
@@ -176,7 +175,7 @@ export default function AuditLog() {
                     <td className="td text-sm">{item.summary}</td>
                     <td className="td text-right">
                       {(item.changes?.length || item.before || item.after) && (
-                        <button className="text-indigo-600 hover:underline" onClick={() => setOpen(open === item._id ? null : item._id)}>
+                        <button className="link-action" onClick={() => setOpen(open === item._id ? null : item._id)}>
                           {open === item._id ? 'Hide' : 'View'}
                         </button>
                       )}
@@ -198,9 +197,9 @@ export default function AuditLog() {
       <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
         <span>{data.total} entries</span>
         <div className="flex items-center gap-2">
-          <button className="btn-secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Prev</button>
+          <button className="btn-secondary px-3" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} aria-label="Previous page"><ChevronLeft /><span className="hidden sm:inline">Prev</span></button>
           <span>Page {data.page || page} of {data.pages}</span>
-          <button className="btn-secondary" disabled={page >= data.pages} onClick={() => setPage((p) => p + 1)}>Next</button>
+          <button className="btn-secondary px-3" disabled={page >= data.pages} onClick={() => setPage((p) => p + 1)} aria-label="Next page"><span className="hidden sm:inline">Next</span><ChevronRight /></button>
         </div>
       </div>
     </div>

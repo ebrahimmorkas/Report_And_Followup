@@ -1,3 +1,5 @@
+import { ArrowLeft, CalendarClock, FileText, Save, Undo2 } from 'lucide-react';
+import PageHeader from '../components/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, qs, toInputDate, todayInput } from '../api';
@@ -110,7 +112,7 @@ function AnswerSelect({ options, rules, value, onChange, disabled }) {
         type="button"
         disabled={disabled}
         onClick={() => (open ? close() : openList())}
-        className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-md border bg-white px-2 py-1.5 text-left text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100 ${tooMany ? 'border-amber-400' : 'border-slate-300'}`}
+        className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-md border bg-surface px-2 py-1.5 text-left text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:bg-slate-100 ${tooMany ? 'border-amber-400' : 'border-slate-300'}`}
         title={tooMany ? 'Answers from before that cannot be picked together now: pick again' : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -118,7 +120,7 @@ function AnswerSelect({ options, rules, value, onChange, disabled }) {
         <span className="flex flex-wrap gap-1">
           {value.length ? (
             value.map((v) => (
-              <span key={v} className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700">
+              <span key={v} className="rounded bg-brand-50 px-1.5 py-0.5 text-xs font-medium text-brand-700">
                 {v}
               </span>
             ))
@@ -134,7 +136,7 @@ function AnswerSelect({ options, rules, value, onChange, disabled }) {
           role="listbox"
           aria-multiselectable={rules.size > 0}
           style={pos}
-          className="fixed z-40 max-h-64 overflow-auto rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg"
+          className="fixed z-40 max-h-64 overflow-auto rounded-md border border-slate-200 bg-surface py-1 text-sm shadow-lg"
         >
           {all.map((o) => (
             <li key={o}>
@@ -175,7 +177,7 @@ function ExtrasInput({ value, onChange, disabled, withDate }) {
         </div>
       ))}
       {!disabled && (
-        <button type="button" className="text-xs font-medium text-indigo-600 hover:underline" onClick={() => onChange([...value, { name: '', date: '' }])}>
+        <button type="button" className="text-xs font-medium text-brand-600 hover:underline" onClick={() => onChange([...value, { name: '', date: '' }])}>
           + Add extra activity
         </button>
       )}
@@ -329,11 +331,11 @@ export default function EntriesBulk({ kind }) {
 
   return (
     <div className="pb-24">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">{cfg.title} – Bulk</h1>
-          <p className="text-sm text-slate-500">Fill or edit every Jamaat of a Jamiat for one activity, then save all changes at once.</p>
-        </div>
+      <PageHeader
+        icon={kind === 'report' ? FileText : CalendarClock}
+        title={`${cfg.title} – Bulk`}
+        subtitle="Fill or edit every Jamaat of a Jamiat for one activity, then save all changes at once."
+      >
         <Link
           to={cfg.path}
           className="btn-secondary"
@@ -341,9 +343,9 @@ export default function EntriesBulk({ kind }) {
             if (!confirmDiscard()) e.preventDefault();
           }}
         >
-          ← Back to {cfg.title}
+          <ArrowLeft /> Back to {cfg.title}
         </Link>
-      </div>
+      </PageHeader>
 
       <div className="card mb-4 grid gap-4 p-4 sm:grid-cols-2">
         <div>
@@ -485,9 +487,9 @@ export default function EntriesBulk({ kind }) {
           </div>
 
           {/* Save bar */}
-          <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 shadow-[0_-2px_8px_rgba(0,0,0,0.05)] backdrop-blur">
-            <div className="mx-auto flex max-w-7xl items-center justify-end gap-3 px-4 py-3">
-              <span className="mr-auto text-sm text-slate-600">
+          <div className="fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 border-t border-slate-200 bg-surface/90 lg:bottom-0 shadow-[0_-8px_30px_-12px_rgba(16,40,28,0.25)] backdrop-blur-xl lg:left-72">
+            <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-end gap-3 px-4 py-3 lg:px-8">
+              <span className="mr-auto basis-full text-sm font-medium text-slate-700 sm:basis-auto">
                 {dirty ? `${changedIds.length} row(s) changed` : 'No changes'}
                 <span className="ml-2 text-xs text-slate-400">Only changed rows are saved.{dateMode === 'required' && <> A row needs a {cfg.dateLabel}{cfg.noFuture && ' (not in the future)'}.</>}{cfg.extraDates && ' Each extra activity needs a name and a date.'}</span>
               </span>
@@ -501,10 +503,10 @@ export default function EntriesBulk({ kind }) {
                   setErrors({});
                 }}
               >
-                Discard changes
+                <Undo2 /> Discard changes
               </button>
               <button type="button" className="btn-primary" disabled={!dirty || saving} onClick={onSave}>
-                {saving ? 'Saving…' : `Save${dirty ? ` (${changedIds.length})` : ''}`}
+                <Save /> {saving ? 'Saving…' : `Save${dirty ? ` (${changedIds.length})` : ''}`}
               </button>
             </div>
           </div>

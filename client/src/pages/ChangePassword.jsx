@@ -1,3 +1,5 @@
+import { KeyRound, ShieldCheck } from 'lucide-react';
+import PageHeader from '../components/PageHeader';
 import { useState } from 'react';
 import { api } from '../api';
 import Alert from '../components/Alert';
@@ -35,9 +37,9 @@ export default function ChangePassword() {
   };
 
   return (
-    <div className="max-w-md">
-      <h1 className="mb-4 text-xl font-semibold">Change Password</h1>
-      <form onSubmit={onSubmit} className="card space-y-4 p-5">
+    <div className="max-w-lg">
+      <PageHeader icon={KeyRound} title="Change Password" subtitle="Use at least 6 characters." />
+      <form onSubmit={onSubmit} className="card space-y-5 p-6">
         <Alert>{error}</Alert>
         <Alert type="success">{success}</Alert>
         {[
@@ -51,7 +53,7 @@ export default function ChangePassword() {
           </div>
         ))}
         <button className="btn-primary" disabled={busy}>
-          {busy ? 'Saving…' : 'Change password'}
+          <ShieldCheck /> {busy ? 'Saving…' : 'Change password'}
         </button>
       </form>
     </div>

@@ -1,3 +1,5 @@
+import { Landmark, Plus } from 'lucide-react';
+import PageHeader from '../../components/PageHeader';
 import { useCallback, useEffect, useState } from 'react';
 import { api, qs } from '../../api';
 import Alert from '../../components/Alert';
@@ -180,10 +182,11 @@ export default function Masters() {
 
   return (
     <div>
-      <div className="mb-4">
-        <h1 className="text-xl font-semibold">Jamiat / Jamaat</h1>
-        <p className="text-sm text-slate-500">Master list. Inactive items are hidden from JCs when entering data. “Set code” gives a Jamaat its Hifz-us-Sehhat app location code.</p>
-      </div>
+      <PageHeader
+        icon={Landmark}
+        title="Jamiat / Jamaat"
+        subtitle="Master list. Inactive items are hidden from JCs when entering data. “Set code” gives a Jamaat its Hifz-us-Sehhat app location code."
+      />
       <Alert>{error}</Alert>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -192,14 +195,14 @@ export default function Masters() {
             <h2 className="font-semibold">Jamiats ({jamiats.length})</h2>
             <div className="flex gap-2">
               <input className="input w-40 py-1" placeholder="Search…" value={jamiatSearch} onChange={(e) => setJamiatSearch(e.target.value)} />
-              <button className="btn-primary py-1" onClick={() => setModal({ type: 'jamiat' })}>+ Add</button>
+              <button className="btn-primary py-2" onClick={() => setModal({ type: 'jamiat' })}><Plus /> Add</button>
             </div>
           </div>
           <ul className="max-h-[65vh] divide-y divide-slate-100 overflow-y-auto">
             {shownJamiats.map((j) => (
               <li
                 key={j._id}
-                className={`flex cursor-pointer items-center justify-between px-3 py-2 text-sm ${selected?._id === j._id ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}
+                className={`flex cursor-pointer items-center justify-between px-3 py-2 text-sm ${selected?._id === j._id ? 'bg-brand-50' : 'hover:bg-slate-50'}`}
                 onClick={() => setSelected(j)}
               >
                 <span>
@@ -207,7 +210,7 @@ export default function Masters() {
                   <span className="ml-2 text-xs text-slate-500">{j.jamaatCount} jamaats</span>
                 </span>
                 <span className="flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
-                  <button className="text-xs text-indigo-600 hover:underline" onClick={() => setModal({ type: 'jamiat', item: j })}>Rename</button>
+                  <button className="text-xs text-brand-600 hover:underline" onClick={() => setModal({ type: 'jamiat', item: j })}>Rename</button>
                   <StatusToggle active={j.isActive} onClick={() => toggle('jamiat', j)} />
                 </span>
               </li>
@@ -221,7 +224,7 @@ export default function Masters() {
             {selected && (
               <div className="flex gap-2">
                 <input className="input w-40 py-1" placeholder="Search…" value={jamaatSearch} onChange={(e) => setJamaatSearch(e.target.value)} />
-                <button className="btn-primary py-1" onClick={() => setModal({ type: 'jamaat' })}>+ Add</button>
+                <button className="btn-primary py-2" onClick={() => setModal({ type: 'jamaat' })}><Plus /> Add</button>
               </div>
             )}
           </div>
@@ -240,10 +243,10 @@ export default function Masters() {
                     )}
                   </span>
                   <span className="flex items-center gap-3">
-                    <button className="text-xs text-indigo-600 hover:underline" onClick={() => setModal({ type: 'code', item: j })}>
+                    <button className="text-xs text-brand-600 hover:underline" onClick={() => setModal({ type: 'code', item: j })}>
                       {j.code ? 'Code' : 'Set code'}
                     </button>
-                    <button className="text-xs text-indigo-600 hover:underline" onClick={() => setModal({ type: 'jamaat', item: j })}>Rename</button>
+                    <button className="text-xs text-brand-600 hover:underline" onClick={() => setModal({ type: 'jamaat', item: j })}>Rename</button>
                     <StatusToggle active={j.isActive} onClick={() => toggle('jamaat', j)} />
                   </span>
                 </li>

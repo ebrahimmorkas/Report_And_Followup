@@ -1,3 +1,5 @@
+import { FileDown, ListChecks, Plus, Upload } from 'lucide-react';
+import PageHeader from '../../components/PageHeader';
 import { useEffect, useRef, useState } from 'react';
 import { api, download, fmtDate, toInputDate, todayInput } from '../../api';
 import Alert from '../../components/Alert';
@@ -123,7 +125,7 @@ function SubActivityEditor({ list, onChange }) {
               {s.answers.map((a) => {
                 const comb = s.combinable.includes(a);
                 return (
-                  <span key={a} className={`badge flex items-center gap-1.5 ${comb ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'}`}>
+                  <span key={a} className={`badge flex items-center gap-1.5 ${comb ? 'bg-emerald-50 text-emerald-700' : 'bg-brand-50 text-brand-700'}`}>
                     {a}
                     <label className="flex cursor-pointer items-center gap-1 border-l border-slate-300 pl-1.5 font-normal opacity-80" title={COMBINABLE_HINT}>
                       <input type="checkbox" className="h-3 w-3" checked={comb} onChange={() => toggleCombinable(s, a)} />
@@ -420,7 +422,7 @@ function TextBoxRules({ form, answers, value, onChange }) {
                     <label key={a.key} className="flex items-center justify-between gap-2 text-sm">
                       <span className="truncate text-slate-600" title={a.text}>When “{a.text.trim()}”</span>
                       <select
-                        className={`input !w-40 !py-1 ${r.byAnswer[a.key] ? 'border-indigo-400' : ''}`}
+                        className={`input !w-40 !py-1 ${r.byAnswer[a.key] ? 'border-brand-400' : ''}`}
                         value={r.byAnswer[a.key] || ''}
                         onChange={(e) => {
                           const { [a.key]: _, ...rest } = r.byAnswer;
@@ -680,13 +682,12 @@ export default function Activities() {
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">Activities</h1>
-          <p className="text-sm text-slate-500">Each activity has a category (Tibb, Riyadah, Nazafat, Project) and appears in Report, Follow-up, or both</p>
-        </div>
-        <div className="flex gap-2">
-          <select className="input w-44" value={category} onChange={(e) => setCategory(e.target.value)}>
+      <PageHeader
+        icon={ListChecks}
+        title="Activities"
+        subtitle="Each activity has a category (Tibb, Riyadah, Nazafat, Project) and appears in Report, Follow-up, or both"
+      >
+          <select className="input w-full sm:w-44" value={category} onChange={(e) => setCategory(e.target.value)}>
             <option value="">All categories</option>
             {CATEGORIES.map((c) => (
               <option key={c} value={c}>{c}</option>
@@ -697,12 +698,11 @@ export default function Activities() {
             title="Blank Excel format with an example sheet"
             onClick={() => download('/activities/bulk/template', 'Activities_upload_format.xlsx').catch((e) => setError(e.message))}
           >
-            Download format
+            <FileDown /> Download format
           </button>
-          <button className="btn-secondary whitespace-nowrap" onClick={() => setEditing('bulk')}>Bulk upload</button>
-          <button className="btn-primary whitespace-nowrap" onClick={() => setEditing('new')}>+ Add Activity</button>
-        </div>
-      </div>
+          <button className="btn-secondary whitespace-nowrap" onClick={() => setEditing('bulk')}><Upload /> Bulk upload</button>
+          <button className="btn-primary whitespace-nowrap" onClick={() => setEditing('new')}><Plus /> Add Activity</button>
+      </PageHeader>
       <Alert>{error}</Alert>
       <div className="card overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-200">
@@ -765,10 +765,10 @@ export default function Activities() {
                   </span>
                 </td>
                 <td className="td text-right">
-                  <button className="mr-3 text-indigo-600 hover:underline" onClick={() => setDashboardFor(a)}>
+                  <button className="mr-1 link-action" onClick={() => setDashboardFor(a)}>
                     Dashboard{a.dashboardToken && a.dashboardEnabled ? ' ●' : ''}
                   </button>
-                  <button className="text-indigo-600 hover:underline" onClick={() => setEditing(a)}>Edit</button>
+                  <button className="link-action" onClick={() => setEditing(a)}>Edit</button>
                 </td>
               </tr>
             ))}

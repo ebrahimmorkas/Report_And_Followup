@@ -135,7 +135,7 @@ export default function BulkUpload({ endpoint, templateName, columnsHint, notes,
           Columns: <span className="font-medium text-slate-800">{columnsHint}</span>
         </div>
         {notes && <ul className="mt-1 list-disc pl-5 text-xs">{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
-        <button type="button" className="mt-2 text-indigo-600 hover:underline" onClick={onTemplate}>
+        <button type="button" className="mt-2 text-brand-600 hover:underline" onClick={onTemplate}>
           Download Excel format
         </button>
       </div>

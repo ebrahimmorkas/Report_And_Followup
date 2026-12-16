@@ -70,7 +70,7 @@ export default function LimitedAccessEditor({ value: g, onChange, activities }) 
   const groups = groupByCategory(visible);
 
   return (
-    <div className="space-y-3 rounded-md border border-indigo-200 bg-indigo-50/40 p-3 text-sm">
+    <div className="space-y-3 rounded-md border border-brand-200 bg-brand-50/40 p-3 text-sm">
       <div>
         <div className="mb-1 font-medium text-slate-700">Whole categories</div>
         <div className="flex flex-wrap gap-3">
@@ -91,7 +91,7 @@ export default function LimitedAccessEditor({ value: g, onChange, activities }) 
           </span>
           <input className="input max-w-48 py-1" placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border border-slate-200 bg-white p-2">
+        <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border border-slate-200 bg-surface p-2">
           {groups.map((grp) => {
             const wholeCategory = g.categories.includes(grp.category);
             return (

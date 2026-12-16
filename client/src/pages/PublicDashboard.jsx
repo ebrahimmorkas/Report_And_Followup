@@ -1,7 +1,10 @@
+import { Activity } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, download, fmtDate, qs } from '../api';
 import Modal from '../components/Modal';
+import { DarkGlow, ThemeToggle } from '../components/Layout';
+import { useResponsiveTables } from '../responsiveTables';
 import { EXPORT_LAYOUTS } from './entryKinds';
 
 const OTHER = '__other__';
@@ -41,7 +44,7 @@ const Action = ({ onClick, icon: I, children, title }) => (
     type="button"
     title={title}
     onClick={onClick}
-    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-surface px-3 py-1 text-xs font-medium text-slate-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
   >
     <I className="h-3.5 w-3.5" />
     {children}
@@ -98,7 +101,7 @@ function ExportModal({ target, onClose, onDownload }) {
           <label
             key={o.value}
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition ${
-              layout === o.value ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'
+              layout === o.value ? 'border-brand-400 bg-brand-50' : 'border-slate-200 hover:border-slate-300'
             }`}
           >
             <input type="radio" className="mt-1" name="dash-layout" checked={layout === o.value} onChange={() => setLayout(o.value)} />
@@ -170,7 +173,7 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
           <span className="font-medium text-slate-800">Answers to include</span>
           <button
             type="button"
-            className="text-xs font-medium text-indigo-600 hover:underline"
+            className="text-xs font-medium text-brand-600 hover:underline"
             onClick={() => setPicked(all ? new Set() : new Set(options.map((o) => o.value)))}
           >
             {all ? 'Clear all' : 'Select all'}
@@ -181,7 +184,7 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
             <label
               key={o.value}
               className={`flex cursor-pointer items-center gap-2.5 rounded-lg border p-2.5 transition ${
-                picked.has(o.value) ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'
+                picked.has(o.value) ? 'border-brand-400 bg-brand-50' : 'border-slate-200 hover:border-slate-300'
               }`}
             >
               <input type="checkbox" checked={picked.has(o.value)} onChange={() => toggle(o.value)} />
@@ -261,7 +264,7 @@ function OtherModal({ token, section, jamiat, jamiatName, onClose, onDownload })
 /** One answer (or Other): color key, name, description, count, meter and actions. */
 function AnswerCard({ color, label, description, removed, value, total, children }) {
   return (
-    <div className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
+    <div className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-surface p-5 shadow-soft transition duration-200 hover:-translate-y-0.5 hover:shadow-lift">
       <div className="absolute inset-x-0 top-0 h-1" style={{ background: color }} />
       <div className="flex items-start gap-2">
         <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} />
@@ -295,7 +298,7 @@ function SearchBox({ value, onChange, placeholder }) {
       </svg>
       <input
         type="search"
-        className="w-56 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
+        className="w-56 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-brand-400 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-brand-100"
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -313,7 +316,7 @@ const Key = ({ color, children }) => (
   </span>
 );
 
-const linkClass = 'font-medium text-indigo-600 underline decoration-indigo-200 underline-offset-4 hover:text-indigo-800 hover:decoration-indigo-500';
+const linkClass = 'font-medium text-brand-600 underline decoration-brand-200 underline-offset-4 hover:text-brand-800 hover:decoration-brand-500';
 
 /** Table level 1: one row per Jamiat. Clicking a Jamiat opens its Jamaats. */
 function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
@@ -333,7 +336,7 @@ function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
       </thead>
       <tbody className="divide-y divide-slate-100">
         {rows.map((r) => (
-          <tr key={r._id} className="transition hover:bg-indigo-50/40">
+          <tr key={r._id} className="transition hover:bg-brand-50/40">
             <td className="px-5 py-3">
               <button type="button" className={`${linkClass} text-left text-slate-800`} title={`See the Jamaats of ${r.name}`} onClick={() => onOpen(r)}>
                 {r.name}
@@ -343,7 +346,7 @@ function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
             <td className="px-3 py-3">
               <div className="flex items-center gap-2">
                 <div className="w-24">
-                  <Meter value={r.filled} total={r.total} color="#4f46e5" className="h-1.5" />
+                  <Meter value={r.filled} total={r.total} color="linear-gradient(90deg,var(--color-grad-from),var(--color-grad-to))" className="h-1.5" />
                 </div>
                 <span className="tabular-nums text-slate-700">{r.filled}</span>
                 <span className="text-xs text-slate-400">{pct(r.filled, r.total)}%</span>
@@ -399,11 +402,11 @@ function JamaatRows({ rows, loading, answers, showOther, search, onOther }) {
         )}
         {!loading &&
           rows.map((j) => (
-            <tr key={j._id} className="transition hover:bg-indigo-50/40">
+            <tr key={j._id} className="transition hover:bg-brand-50/40">
               <td className="px-5 py-3 font-medium text-slate-800">{j.name}</td>
               <td className="px-3 py-3 whitespace-nowrap">
                 {j.filled ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700">
                     Filled{j.date ? ` · ${fmtDate(j.date)}` : ''}
                   </span>
                 ) : (
@@ -511,14 +514,14 @@ function DrillTable({ token, section, answers, updatedAt, onOther }) {
   const openRow = open && section.jamiatRows.find((r) => r._id === open._id);
 
   return (
-    <div className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+    <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200/80 bg-surface shadow-soft">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
         <div className="flex flex-wrap items-center gap-3">
           {open ? (
             <>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
                 onClick={() => setOpen(null)}
               >
                 <Icon d={['M15 18l-6-6 6-6']} className="h-4 w-4" /> All Jamiats
@@ -568,7 +571,7 @@ function Section({ token, updatedAt, section, total, onExport, onNotTicked, onOt
     <section className="mt-10">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold text-slate-900">{section.title}</h2>
+          <h2 className="flex items-center gap-2.5 text-xl font-extrabold tracking-tight text-slate-900"><span className="h-6 w-1.5 rounded-full bg-gradient-to-b from-brand-500 to-accent-400" />{section.title}</h2>
           <p className="text-sm text-slate-500">
             {section.filled} of {total} Jamaats filled · {section.notFilled} not filled
           </p>
@@ -577,12 +580,12 @@ function Section({ token, updatedAt, section, total, onExport, onNotTicked, onOt
           <button
             type="button"
             onClick={onJcWork}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-sm font-medium text-indigo-700 shadow-sm transition hover:bg-indigo-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-surface px-3 py-1.5 text-sm font-medium text-brand-700 shadow-sm transition hover:bg-brand-50"
           >
             <UsersIcon className="h-4 w-4" /> Download JC Work
           </button>
           <div className="w-48">
-            <Meter value={section.filled} total={total} color="#4f46e5" className="h-2.5" />
+            <Meter value={section.filled} total={total} color="linear-gradient(90deg,var(--color-grad-from),var(--color-grad-to))" className="h-2.5" />
           </div>
           <span className="text-sm font-semibold tabular-nums text-slate-700">{pct(section.filled, total)}%</span>
         </div>
@@ -657,7 +660,7 @@ function JamiatPicker({ jamiats, value, onChange }) {
     <div ref={boxRef} className="relative w-64">
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-2 rounded-lg bg-white/95 px-3 py-2 text-left text-sm text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-white"
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl bg-surface px-3.5 py-2.5 text-left text-sm font-medium text-slate-800 shadow-lg shadow-black/20 focus:outline-none focus:ring-2 focus:ring-white"
         onClick={() => {
           setOpen((o) => !o);
           setActive(0);
@@ -669,12 +672,12 @@ function JamiatPicker({ jamiats, value, onChange }) {
         <Icon d={['M6 9l6 6 6-6']} className="h-4 w-4 shrink-0 text-slate-500" />
       </button>
       {open && (
-        <div className="absolute right-0 z-30 mt-1 w-full overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl">
+        <div className="absolute right-0 z-30 mt-1 w-full overflow-hidden rounded-lg border border-slate-200 bg-surface shadow-xl">
           <div className="border-b border-slate-100 p-2">
             <input
               ref={inputRef}
               type="search"
-              className="w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none"
+              className="w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-brand-400 focus:bg-surface focus:outline-none"
               placeholder="Search Jamiat"
               value={search}
               onChange={(e) => {
@@ -693,13 +696,13 @@ function JamiatPicker({ jamiats, value, onChange }) {
                   role="option"
                   aria-selected={j._id === value}
                   className={`flex w-full items-center justify-between px-3 py-2 text-left ${
-                    i === active ? 'bg-indigo-50 text-indigo-800' : 'text-slate-700'
+                    i === active ? 'bg-brand-50 text-brand-800' : 'text-slate-700'
                   } ${j._id === value ? 'font-semibold' : ''}`}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => pick(j._id)}
                 >
                   {j.name}
-                  {j._id === value && <Icon d={['M5 12l5 5 9-11']} className="h-4 w-4 text-indigo-600" />}
+                  {j._id === value && <Icon d={['M5 12l5 5 9-11']} className="h-4 w-4 text-brand-600" />}
                 </button>
               </li>
             ))}
@@ -721,6 +724,8 @@ export default function PublicDashboard() {
   const [other, setOther] = useState(null); // { section, jamiatId?, jamiatName? }
   const [jcWork, setJcWork] = useState(null); // section
   const base = `/public/dashboard/${token}`;
+  const mainRef = useRef(null);
+  useResponsiveTables(mainRef);
 
   const load = useCallback(async () => {
     try {
@@ -758,8 +763,9 @@ export default function PublicDashboard() {
 
   if (!data) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 to-indigo-50 p-6">
-        <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-lg">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-gradient-to-br from-canvas to-brand-50 p-6">
+        <img src="/logo-mark.png" alt="Umoor Sehhat" className="h-16 w-16 object-contain" />
+        <div className="w-full max-w-md rounded-2xl bg-surface p-8 text-center shadow-lg">
           {error ? (
             <>
               <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500">
@@ -770,7 +776,7 @@ export default function PublicDashboard() {
             </>
           ) : (
             <div className="flex items-center justify-center gap-3 text-slate-500">
-              <span className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+              <span className="h-5 w-5 animate-spin rounded-full border-2 border-brand-200 border-t-brand-600" />
               Loading dashboard…
             </div>
           )}
@@ -785,15 +791,34 @@ export default function PublicDashboard() {
   const main = data.sections[0];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="relative isolate min-h-screen bg-canvas">
+      <DarkGlow />
       {/* Header band */}
-      <header className="bg-gradient-to-br from-indigo-700 via-indigo-600 to-violet-600 text-white">
-        <div className="mx-auto max-w-7xl px-4 pb-24 pt-8 sm:px-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
+      <header className="bg-hero relative overflow-hidden text-white">
+        <div className="pointer-events-none absolute -top-32 -right-24 h-96 w-96 rounded-full bg-white/20 blur-3xl dark:bg-emerald-400/20" />
+        <div className="pointer-events-none absolute -bottom-40 -left-24 h-96 w-96 rounded-full bg-white/10 blur-3xl dark:bg-indigo-500/20" />
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.06]"
+          style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, #fff 1px, transparent 0)', backgroundSize: '20px 20px' }}
+        />
+        <div className="relative mx-auto max-w-7xl px-4 pb-24 pt-6 sm:px-6">
+          <div className="mb-6 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white p-1 shadow-lg shadow-black/25 ring-2 ring-white/40">
+                <img src="/logo-mark.png" alt="Umoor Sehhat" className="h-full w-full object-contain" />
+              </div>
+              <div>
+                <div className="text-sm font-extrabold leading-tight">Umoor Sehhat</div>
+                <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/80 dark:text-[#6ee7b7]">Report & Follow-up</div>
+              </div>
+            </div>
+            <ThemeToggle onDark />
+          </div>
+          <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <div className="text-xs font-semibold uppercase tracking-[0.15em] text-indigo-200">Activity dashboard</div>
-              <h1 className="mt-1 text-3xl font-bold tracking-tight">{data.activity.name}</h1>
-              <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-indigo-100">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.15em] text-white/80 dark:text-[#6ee7b7]"><Activity className="h-3.5 w-3.5" /> Activity dashboard</div>
+              <h1 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">{data.activity.name}</h1>
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-white/85">
                 {data.activity.category && <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium">{data.activity.category}</span>}
                 <span className="inline-flex items-center gap-1.5">
                   <span className="relative flex h-2 w-2">
@@ -805,20 +830,20 @@ export default function PublicDashboard() {
               </div>
             </div>
             <div>
-              <span className="mb-1 block text-xs font-medium text-indigo-100">Jamiat</span>
+              <span className="mb-1 block text-xs font-medium text-white/85">Jamiat</span>
               <JamiatPicker jamiats={data.jamiats} value={jamiat} onChange={setJamiat} />
             </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto -mt-16 max-w-7xl px-4 pb-16 sm:px-6">
-        {error && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700 shadow-sm">{error}</div>}
+      <main ref={mainRef} className="relative mx-auto -mt-16 max-w-7xl px-4 pb-16 sm:px-6">
+        {error && <div className="relative mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 shadow-sm">{error}</div>}
 
         {/* Headline */}
         <div className={`grid gap-4 ${data.sections.length > 1 ? 'lg:grid-cols-3' : 'md:grid-cols-2'}`}>
-          <div className="flex items-center gap-5 rounded-2xl bg-white p-6 shadow-md">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+          <div className="flex items-center gap-5 rounded-2xl border border-slate-200/80 bg-surface p-6 shadow-lift">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-700/25">
               <PhoneIcon className="h-7 w-7" />
             </div>
             <div>
@@ -828,22 +853,23 @@ export default function PublicDashboard() {
             </div>
           </div>
           {data.sections.map((s) => (
-            <div key={s.module} className="flex items-center gap-5 rounded-2xl bg-gradient-to-br from-slate-800 to-slate-900 p-6 text-white shadow-md">
+            <div key={s.module} className="relative flex items-center gap-5 overflow-hidden rounded-2xl bg-gradient-to-br from-teal-500 to-sky-600 p-6 text-white shadow-lift ring-1 ring-white/5 dark:from-[#0f2a2a] dark:to-[#0a1020] dark:ring-emerald-400/20">
+              <div className="pointer-events-none absolute -top-10 -right-10 h-32 w-32 rounded-full bg-white/20 blur-2xl dark:bg-emerald-400/20" />
               <Ring value={s.filled} total={total} />
               <div>
-                <div className="text-sm font-medium text-slate-300">{s.title}</div>
+                <div className="text-sm font-semibold text-white/90 dark:text-[#6ee7b7]">{s.title}</div>
                 <div className="mt-1 text-3xl font-bold tabular-nums">
                   {s.filled}
-                  <span className="text-lg font-medium text-slate-400"> / {total}</span>
+                  <span className="text-lg font-medium text-white/70"> / {total}</span>
                 </div>
-                <div className="text-xs text-slate-400">{s.notFilled} still to be filled</div>
+                <div className="text-xs text-white/75">{s.notFilled} still to be filled</div>
               </div>
             </div>
           ))}
         </div>
 
         {!main && (
-          <p className="mt-10 rounded-xl bg-white p-8 text-center text-slate-500 shadow-sm">This activity is not in Report or Follow-up.</p>
+          <p className="mt-10 rounded-xl bg-surface p-8 text-center text-slate-500 shadow-sm">This activity is not in Report or Follow-up.</p>
         )}
         {data.sections.map((s) => (
           <Section

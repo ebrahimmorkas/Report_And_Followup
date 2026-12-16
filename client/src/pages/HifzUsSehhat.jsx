@@ -1,3 +1,6 @@
+import { ChevronLeft, ChevronRight, FileSpreadsheet, HeartPulse, Info, Pencil, ShieldAlert, TriangleAlert } from 'lucide-react';
+import PageHeader from '../components/PageHeader';
+import { EmptyState } from '../components/NotAvailable';
 import { useCallback, useEffect, useState } from 'react';
 import { api, download, qs } from '../api';
 import { useAuth } from '../auth/AuthContext';
@@ -31,12 +34,14 @@ function Intro({ isAdmin }) {
 
   if (!text && !isAdmin) return null;
   return (
-    <div className="card mb-4 p-4">
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <h2 className="font-semibold text-indigo-700">What is Hifz Us Sehhat?</h2>
+    <div className="card relative mb-5 overflow-hidden border-brand-200/70 bg-gradient-to-br from-brand-50 via-surface to-accent-50 p-5">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-bold text-brand-800">
+          <Info className="h-[18px] w-[18px] text-brand-600" /> What is Hifz Us Sehhat?
+        </h2>
         {isAdmin && (
-          <button className="text-sm text-indigo-600 hover:underline" onClick={() => setEditing(true)}>
-            Edit text
+          <button className="link-action" onClick={() => setEditing(true)}>
+            <Pencil className="h-3.5 w-3.5" /> Edit text
           </button>
         )}
       </div>
@@ -105,7 +110,7 @@ function SyncStatus({ sync, isAdmin, onResend }) {
     <div className="text-[11px] text-red-600" title={sync.lastError}>
       Not sent: {sync.lastError}
       {isAdmin && (
-        <button type="button" className="ml-1 text-indigo-600 hover:underline" onClick={onResend}>
+        <button type="button" className="ml-1 text-brand-600 hover:underline" onClick={onResend}>
           Send again
         </button>
       )}
@@ -306,11 +311,13 @@ function Cases({ isAdmin, jamiats }) {
   return (
     <div>
       {isAdmin && data.unlinked > 0 && (
-        <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+        <div className="mb-3 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-800">
+          <TriangleAlert className="mt-px h-[18px] w-[18px] shrink-0" />
+          <div>
           {data.unlinked} case{data.unlinked === 1 ? ' is' : 's are'} not linked to a Jamaat, because no Jamaat has their location code yet.
           Set the code on the Jamaat in <b>Jamiat / Jamaat</b> (“Set code”); the cases then move there by themselves.{' '}
           <button
-            className="text-indigo-600 hover:underline"
+            className="link-action"
             onClick={() => {
               setPage(1);
               setFilters({ ...emptyFilters, jamiat: 'none' });
@@ -318,10 +325,12 @@ function Cases({ isAdmin, jamiats }) {
           >
             Show them
           </button>
+          </div>
         </div>
       )}
       {isAdmin && !data.outboundConfigured && (
-        <div className="mb-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+        <div className="mb-3 flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-600">
+          <Info className="mt-px h-[18px] w-[18px] shrink-0" />
           Sending ticks to the Hifz-us-Sehhat app is not switched on yet. Ticks are kept and will be sent once it is.
         </div>
       )}
@@ -329,7 +338,7 @@ function Cases({ isAdmin, jamiats }) {
       <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
         {isAdmin && (
           <button className="btn-secondary" onClick={() => setExportOpen(true)} disabled={exporting}>
-            {exporting ? 'Exporting…' : 'Export to Excel'}
+            <FileSpreadsheet /> {exporting ? 'Exporting…' : 'Export to Excel'}
           </button>
         )}
       </div>
@@ -415,12 +424,12 @@ function Cases({ isAdmin, jamiats }) {
                     <CheckCell key={key} c={c} check={key} label={label} isAdmin={isAdmin} targetDays={data.targetDays} onTick={onTick} onResend={onResend} />
                   ))}
                   <td className="td whitespace-nowrap text-sm">
-                    <button className="text-indigo-600 hover:underline" onClick={() => setRemarksOf(c)}>
+                    <button className="link-action" onClick={() => setRemarksOf(c)}>
                       {c.remarkCount ? `${c.remarkCount} remark${c.remarkCount === 1 ? '' : 's'}` : isAdmin ? 'None' : '+ Add remark'}
                     </button>
                   </td>
                   <td className="td text-right text-sm">
-                    <button className="text-indigo-600 hover:underline" onClick={() => setHistoryOf(c)}>View</button>
+                    <button className="link-action" onClick={() => setHistoryOf(c)}>View</button>
                   </td>
                 </tr>
               ))}
@@ -431,9 +440,9 @@ function Cases({ isAdmin, jamiats }) {
       <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
         <span>{data.total} case{data.total === 1 ? '' : 's'}</span>
         <div className="flex items-center gap-2">
-          <button className="btn-secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Prev</button>
+          <button className="btn-secondary px-3" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} aria-label="Previous page"><ChevronLeft /><span className="hidden sm:inline">Prev</span></button>
           <span>Page {data.page || page} of {data.pages}</span>
-          <button className="btn-secondary" disabled={page >= data.pages} onClick={() => setPage((p) => p + 1)}>Next</button>
+          <button className="btn-secondary px-3" disabled={page >= data.pages} onClick={() => setPage((p) => p + 1)} aria-label="Next page"><span className="hidden sm:inline">Next</span><ChevronRight /></button>
         </div>
       </div>
 
@@ -521,10 +530,10 @@ function ManageJamaats({ list, initialJamiat, onClose, onSaved }) {
                 Jamaats with access <span className="font-normal text-slate-500">({picked.size} of {jamaats.length})</span>
               </label>
               <div className="flex items-center gap-3 text-sm">
-                <button type="button" className="text-indigo-600 hover:underline" onClick={() => setPicked(new Set(jamaats.map((m) => m._id)))}>
+                <button type="button" className="link-action" onClick={() => setPicked(new Set(jamaats.map((m) => m._id)))}>
                   All
                 </button>
-                <button type="button" className="text-indigo-600 hover:underline" onClick={() => setPicked(new Set())}>
+                <button type="button" className="link-action" onClick={() => setPicked(new Set())}>
                   None
                 </button>
                 <input className="input max-w-40 py-1" placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -607,7 +616,7 @@ function AccessList() {
                 </td>
                 <td className="td">{j.jamaats.map((m) => m.name).join(', ')}</td>
                 <td className="td whitespace-nowrap text-right">
-                  <button className="text-indigo-600 hover:underline" onClick={() => setModal({ manage: j._id })}>Edit</button>
+                  <button className="link-action" onClick={() => setModal({ manage: j._id })}>Edit</button>
                 </td>
               </tr>
             ))}
@@ -663,32 +672,24 @@ export default function HifzUsSehhat() {
   if (!access.loaded) return <div className="p-10 text-center text-slate-500">Loading…</div>;
 
   if (!access.hasAccess) {
-    return (
-      <div className="card mx-auto mt-10 max-w-lg p-8 text-center">
-        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-2xl font-bold text-amber-600">!</div>
-        <h1 className="text-lg font-semibold">No access</h1>
-        <p className="mt-2 text-sm text-slate-600">Hifz Us Sehhat is not open for your Jamiats. Please contact the Super Admin.</p>
-      </div>
-    );
+    return <EmptyState icon={ShieldAlert} tone="amber" title="No access" text="Hifz Us Sehhat is not open for your Jamiats. Please contact the Super Admin." />;
   }
 
   return (
     <div>
-      <div className="mb-4">
-        <h1 className="text-xl font-semibold">Hifz Us Sehhat</h1>
-      </div>
+      <PageHeader icon={HeartPulse} title="Hifz Us Sehhat" subtitle="Cases from the Saifee Hifz-us-Sehhat app, Jamaat by Jamaat" />
       <Intro isAdmin={isAdmin} />
 
       {isAdmin && (
-        <div className="mb-4 flex gap-1 border-b border-slate-200">
+        <div className="mb-5 flex gap-1 overflow-x-auto border-b border-slate-200">
           {[
             ['cases', 'Cases'],
             ['access', 'Jamaats with access'],
           ].map(([key, label]) => (
             <button
               key={key}
-              className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${
-                tab === key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-700'
+              className={`-mb-px cursor-pointer border-b-2 px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition ${
+                tab === key ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700'
               }`}
               onClick={() => setTab(key)}
             >

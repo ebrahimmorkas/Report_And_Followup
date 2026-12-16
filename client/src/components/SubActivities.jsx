@@ -256,7 +256,7 @@ function AnswerView({ title, a }) {
       {title && <div className="font-medium">{title}</div>}
       <div className="mt-1 flex flex-wrap gap-1">
         {a.answers.map((x) => (
-          <span key={x} className="badge bg-indigo-50 text-indigo-700">{x}</span>
+          <span key={x} className="badge bg-brand-50 text-brand-700">{x}</span>
         ))}
         {a.other && <span className="badge bg-amber-50 text-amber-700">{OTHER_ANSWER}</span>}
       </div>
@@ -309,7 +309,7 @@ export function SubAnswersLink({ item }) {
   if (!hasAny(item.activityAnswers) && !(item.subAnswers || []).length) return null;
   return (
     <>
-      <button type="button" className="mt-1 block text-xs text-indigo-600 hover:underline" onClick={() => setOpen(true)}>
+      <button type="button" className="mt-1 block text-xs text-brand-600 hover:underline" onClick={() => setOpen(true)}>
         View answers
       </button>
       {open && (

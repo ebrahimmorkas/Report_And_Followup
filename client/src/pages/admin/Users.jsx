@@ -1,3 +1,5 @@
+import { FileDown, Plus, Search, Upload, Users as UsersIcon } from 'lucide-react';
+import PageHeader from '../../components/PageHeader';
 import { useEffect, useMemo, useState } from 'react';
 import { api, download } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
@@ -181,7 +183,7 @@ function AccessChoice({ jamiat, grant: existing, userName, activities, onCancel,
           </span>
         </label>
         {share === 'limited' && (
-          <div className="ml-6 border-l-2 border-indigo-200 pl-3 pt-1">
+          <div className="ml-6 border-l-2 border-brand-200 pl-3 pt-1">
             <LimitedAccessEditor value={grant} activities={activities} onChange={setGrant} />
           </div>
         )}
@@ -406,7 +408,7 @@ function UserForm({ initial, users, onSaved, onCancel }) {
                     <span className={owner ? 'text-slate-500' : ''}>{j.name}</span>
                     {!j.isActive && <span className="badge ml-1 bg-slate-100 text-slate-500">inactive</span>}
                     {owner && <span className="block text-xs text-amber-700">Assigned to {owner.join(', ')}</span>}
-                    {limitedIds.has(j._id) && <span className="block text-xs text-indigo-600">Has limited access (see below)</span>}
+                    {limitedIds.has(j._id) && <span className="block text-xs text-brand-600">Has limited access (see below)</span>}
                   </span>
                 </label>
               );
@@ -434,12 +436,12 @@ function UserForm({ initial, users, onSaved, onCancel }) {
                   <div className="whitespace-nowrap">
                     <button
                       type="button"
-                      className="mr-3 text-indigo-600 hover:underline"
+                      className="mr-1 link-action"
                       onClick={() => setEditingGrant(editingGrant === g.jamiat ? null : g.jamiat)}
                     >
                       {editingGrant === g.jamiat ? 'Done' : 'Edit'}
                     </button>
-                    <button type="button" className="text-red-600 hover:underline" onClick={() => removeGrant(g.jamiat)}>
+                    <button type="button" className="link-danger" onClick={() => removeGrant(g.jamiat)}>
                       Remove
                     </button>
                   </div>
@@ -508,24 +510,21 @@ export default function Users() {
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">Users</h1>
-          <p className="text-sm text-slate-500">Create users and assign Jamiats</p>
-        </div>
-        <div className="flex gap-2">
-          <input className="input w-56" placeholder="Search name, mobile, Jamiat" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <PageHeader icon={UsersIcon} title="Users" subtitle="Create users and assign Jamiats">
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input className="input pl-10" placeholder="Search name, mobile, Jamiat" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
           <button
             className="btn-secondary whitespace-nowrap"
             title="Blank Excel format with an example sheet"
             onClick={() => download('/users/bulk/template', 'Users_upload_format.xlsx').catch((e) => setError(e.message))}
           >
-            Download format
+            <FileDown /> Download format
           </button>
-          <button className="btn-secondary whitespace-nowrap" onClick={() => setEditing('bulk')}>Bulk upload</button>
-          <button className="btn-primary whitespace-nowrap" onClick={() => setEditing('new')}>+ Add User</button>
-        </div>
-      </div>
+          <button className="btn-secondary whitespace-nowrap" onClick={() => setEditing('bulk')}><Upload /> Bulk upload</button>
+          <button className="btn-primary whitespace-nowrap" onClick={() => setEditing('new')}><Plus /> Add User</button>
+      </PageHeader>
       <Alert>{error}</Alert>
       <div className="card overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-200">
@@ -545,7 +544,7 @@ export default function Users() {
                 <td className="td font-medium">{u.name}</td>
                 <td className="td">{u.mobile}</td>
                 <td className="td">
-                  <span className={`badge ${u.role === 'SUPER_ADMIN' ? 'bg-purple-100 text-purple-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                  <span className={`badge ${u.role === 'SUPER_ADMIN' ? 'bg-purple-100 text-purple-700' : 'bg-brand-100 text-brand-700'}`}>
                     {ROLE_LABEL[u.role]}
                   </span>
                 </td>
@@ -558,7 +557,7 @@ export default function Users() {
                       {(u.limitedAccess || []).filter((g) => g.jamiat).map((g) => (
                         <span
                           key={g.jamiat._id}
-                          className={`badge ml-1 ${g.active ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-400 line-through'}`}
+                          className={`badge ml-1 ${g.active ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-400 line-through'}`}
                           title={g.active ? 'Limited access' : 'Limited access (expired)'}
                         >
                           {g.jamiat.name} (limited)
@@ -585,7 +584,7 @@ export default function Users() {
                   </span>
                 </td>
                 <td className="td text-right">
-                  <button className="text-indigo-600 hover:underline" onClick={() => setEditing(u)}>Edit</button>
+                  <button className="link-action" onClick={() => setEditing(u)}>Edit</button>
                 </td>
               </tr>
             ))}

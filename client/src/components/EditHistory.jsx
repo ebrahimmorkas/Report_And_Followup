@@ -4,7 +4,7 @@ import Modal from './Modal';
 
 const ACTION = {
   CREATE: { label: 'Created', style: 'bg-emerald-50 text-emerald-700' },
-  UPDATE: { label: 'Edited', style: 'bg-indigo-50 text-indigo-700' },
+  UPDATE: { label: 'Edited', style: 'bg-brand-50 text-brand-700' },
   DELETE: { label: 'Deleted', style: 'bg-red-50 text-red-700' },
   RESTORE: { label: 'Restored', style: 'bg-amber-50 text-amber-700' },
 };
@@ -78,7 +78,7 @@ export function EditedByCell({ item, historyUrl }) {
   if (!item.updatedBy) return <td className="td text-xs text-slate-400">—</td>;
   return (
     <td className="td text-xs text-slate-500">
-      <button type="button" className="text-left text-indigo-600 hover:underline" onClick={() => setOpen(true)} title="Show edit history">
+      <button type="button" className="text-left text-brand-600 hover:underline" onClick={() => setOpen(true)} title="Show edit history">
         {item.updatedBy.name}
       </button>
       <div>{fmtDate(item.editedAt || item.updatedAt)}</div>

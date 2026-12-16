@@ -3,6 +3,7 @@ import { useAuth } from './auth/AuthContext';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import EntriesPage from './pages/EntriesPage';
+import Home from './pages/Home';
 import ReadyForReport from './pages/ReadyForReport';
 import ChangePassword from './pages/ChangePassword';
 import HifzUsSehhat from './pages/HifzUsSehhat';
@@ -14,23 +15,15 @@ import PublicDashboard from './pages/PublicDashboard';
 import EntriesBulk from './pages/EntriesBulk';
 import Settings from './pages/admin/Settings';
 import JcWork from './pages/admin/JcWork';
-import { usePortal } from './hooks';
 
 function RequireAuth({ children, adminOnly }) {
   const { user, loading, isAdmin } = useAuth();
-  if (loading) return <div className="p-10 text-center text-slate-500">Loading…</div>;
+  if (loading) return <div className="flex min-h-screen flex-col items-center justify-center gap-4"><img src="/logo-mark.png" alt="" className="h-16 w-16 animate-pulse object-contain" /><div className="h-6 w-6 animate-spin rounded-full border-[3px] border-brand-200 border-t-brand-600" /></div>;
   if (!user) return <Navigate to="/login" replace />;
   if (adminOnly && !isAdmin) return <Navigate to="/" replace />;
   return children;
 }
 
-/** Start page: Report, or Follow-up when the Super Admin has hidden Report for JCs. */
-function Home() {
-  const { isAdmin } = useAuth();
-  const portal = usePortal();
-  if (!isAdmin && !portal.loaded) return null;
-  return <Navigate to={isAdmin || portal.showReport || !portal.showFollowUp ? '/report' : '/follow-up'} replace />;
-}
 
 export default function App() {
   const { user, loading } = useAuth();
@@ -47,7 +40,8 @@ export default function App() {
           </RequireAuth>
         }
       >
-        <Route index element={<Home />} />
+        <Route index element={<Navigate to="/home" replace />} />
+        <Route path="home" element={<Home />} />
         <Route path="report" element={<EntriesPage kind="report" key="report" />} />
         <Route path="follow-up" element={<EntriesPage kind="followup" key="followup" />} />
         <Route path="follow-up/bulk" element={<EntriesBulk kind="followup" key="followup-bulk" />} />

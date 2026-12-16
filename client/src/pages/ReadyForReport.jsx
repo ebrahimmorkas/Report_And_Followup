@@ -1,3 +1,5 @@
+import { ArrowRightLeft, ClipboardCheck, ShieldAlert } from 'lucide-react';
+import PageHeader from '../components/PageHeader';
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { api, fmtDate, toInputDate, todayInput } from '../api';
@@ -9,7 +11,7 @@ import { CATEGORY_STYLE, entryCategory } from '../categories';
 import { hasAccess } from '../access';
 import { useLive } from '../live';
 import { usePortal } from '../hooks';
-import NotAvailable from '../components/NotAvailable';
+import NotAvailable, { EmptyState } from '../components/NotAvailable';
 import { ActivityAnswersInput, SubAnswersInput, SubAnswersLink, toActivityAnswerBody, toActivityAnswerState, toAnswerBody } from '../components/SubActivities';
 
 /** Tells the sidebar to refresh its "Ready for Report" count. */
@@ -22,7 +24,7 @@ function ActivityCell({ item }) {
       {item.customActivity ? (
         <>
           {item.customActivity}
-          <span className="badge ml-1 bg-indigo-50 text-indigo-600">new</span>
+          <span className="badge ml-1 bg-brand-50 text-brand-600">new</span>
           {item.inPlaceOf && <div className="text-xs text-slate-500">in place of {item.inPlaceOf.name}</div>}
         </>
       ) : (
@@ -182,12 +184,7 @@ export default function ReadyForReport() {
   if (!shown) return <NotAvailable title="Ready for Report" />;
 
   if (!(hasAccess(user, 'followup') && hasAccess(user, 'report'))) {
-    return (
-      <div className="card mx-auto mt-10 max-w-lg p-8 text-center">
-        <h1 className="text-lg font-semibold">No access</h1>
-        <p className="mt-2 text-sm text-slate-600">No Jamiat has been assigned to you yet. Please contact the Super Admin.</p>
-      </div>
-    );
+    return <EmptyState icon={ShieldAlert} tone="amber" title="No access" text="No Jamiat has been assigned to you yet. Please contact the Super Admin." />;
   }
 
   const onSaved = () => {
@@ -200,10 +197,11 @@ export default function ReadyForReport() {
 
   return (
     <div>
-      <div className="mb-4">
-        <h1 className="text-xl font-semibold">Ready for Report</h1>
-        <p className="text-sm text-slate-500">Follow-ups whose activity has been moved to Report. Enter the conducted date to add them to Report.</p>
-      </div>
+      <PageHeader
+        icon={ClipboardCheck}
+        title="Ready for Report"
+        subtitle="Follow-ups whose activity has been moved to Report. Enter the conducted date to add them to Report."
+      />
 
       <Alert type="success">{success}</Alert>
       <Alert>{error}</Alert>
@@ -257,7 +255,7 @@ export default function ReadyForReport() {
                           Already in Report ({fmtDate(item.alreadyReported.conductedDate)})
                         </span>
                       ) : (
-                        <button className="btn-primary" onClick={() => { setSuccess(''); setMoving(item); }}>Move to Report</button>
+                        <button className="btn-primary px-3 py-2" onClick={() => { setSuccess(''); setMoving(item); }}><ArrowRightLeft /> Move to Report</button>
                       )}
                     </td>
                   </tr>
@@ -266,7 +264,7 @@ export default function ReadyForReport() {
           </tbody>
         </table>
       </div>
-      <div className="mt-3 text-sm text-slate-600">{items.length} entr{items.length === 1 ? 'y' : 'ies'}</div>
+      <div className="mt-4 stat-pill">{items.length} entr{items.length === 1 ? 'y' : 'ies'}</div>
 
       {moving && (
         <Modal title="Move to Report" onClose={() => setMoving(null)} wide>
