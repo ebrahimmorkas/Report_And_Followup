@@ -1,19 +1,20 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import Activity, { CATEGORIES } from '../models/Activity.js';
+import Activity, { CATEGORIES, DATE_MODES } from '../models/Activity.js';
 import { requireRole } from '../middleware/auth.js';
 import { ROLES } from '../models/User.js';
 import { isValidId } from '../utils/http.js';
 import { audit } from '../utils/audit.js';
 import { formatDate, parseDateOnly, todayString } from '../utils/dates.js';
+import { readTextFieldRules, textFieldRulesText } from '../utils/fieldRules.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook, yesNo as yesNoCell } from '../utils/bulkExcel.js';
 import {
   answerDefsText,
   answerError,
   cleanAnswers,
   MAX_ANSWERS,
+  combinableOf,
   MAX_SUB_ACTIVITIES,
-  OTHER_ANSWER,
   publicAnswers,
   readAnswerDefs,
   readSubActivityDefs,
@@ -58,6 +59,18 @@ function readBody(body = {}) {
     if (error) return { error };
     data.answers = answers;
   }
+  // Date setting of the Report / Follow-up date: required, optional or hidden (left unchanged when not sent).
+  for (const [key, label] of [['reportDateMode', 'Report date'], ['followUpDateMode', 'Follow-up date']]) {
+    if (body[key] === undefined) continue;
+    if (!DATE_MODES.includes(body[key])) return { error: `${label}: choose Required, Optional or Hidden` };
+    data[key] = body[key];
+  }
+  // Text boxes (Description, Issues, Remarks): default mode + per-answer modes (left unchanged when not sent).
+  if (body.textFieldRules !== undefined) {
+    const { rules, error } = readTextFieldRules(body.textFieldRules, (data.answers || []).map((a) => a.text));
+    if (error) return { error };
+    data.textFieldRules = rules;
+  }
   // Optional default Follow-up date ('' clears it; left unchanged when not sent).
   if (body.followUpDate !== undefined) {
     if (body.followUpDate === '' || body.followUpDate === null) data.followUpDate = null;
@@ -85,7 +98,11 @@ function readBody(body = {}) {
 }
 
 const yesNo = (v) => (v ? 'Yes' : 'No');
-const snap = (a) => ({ Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), 'Sub Activities': subActivityDefsText(a.subActivities), 'Follow-up Date': formatDate(a.followUpDate), 'Report Date': formatDate(a.reportDate) });
+const modeText = (m) => ({ optional: 'Optional', hidden: 'Hidden' })[m] || 'Required';
+const snap = (a) => ({
+  'Report Date Setting': modeText(a.reportDateMode),
+  'Follow-up Date Setting': modeText(a.followUpDateMode),
+  'Text Boxes': textFieldRulesText(a.textFieldRules), Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), 'Sub Activities': subActivityDefsText(a.subActivities), 'Follow-up Date': formatDate(a.followUpDate), 'Report Date': formatDate(a.reportDate) });
 
 function duplicate(res, e) {
   if (e.code === 11000) return res.status(409).json({ message: 'An activity with this name already exists' });
@@ -163,7 +180,8 @@ router.post('/:id/dashboard', adminOnly, async (req, res) => {
   res.json({ activity });
 });
 
-// ---------- Bulk upload (Excel): Name | Category | Report | Follow-up | Sub activity | Answers ----------
+// ---------- Bulk upload (Excel): Name | Category | Report | Follow-up | Activity answer | Answer description |
+// Answer combinable | Sub activity | Answers | Combinable answers ----------
 // Bad rows never stop the upload; they are returned at the end with the reason.
 // Sub activity / Answers are optional. More rows with the same Name add more sub activities to that activity;
 // for an activity that already exists, only new sub activities / answers are added.
@@ -175,16 +193,19 @@ const ACTIVITY_COLUMNS = {
   followUp: ['Follow-up', 'Follow up', 'Followup', 'Show in Follow-up'],
   activityAnswer: ['Activity answer', 'Activity answers'],
   answerDescription: ['Answer description', 'Activity answer description'],
+  answerCombinable: ['Answer combinable', 'Activity answer combinable', 'Combinable'],
   subActivity: ['Sub activity', 'Sub-activity', 'Subactivity'],
   answers: ['Answers', 'Answers (comma-separated)', 'Answer'],
+  combinableAnswers: ['Combinable answers', 'Combinable answers (comma-separated)'],
 };
-const OPTIONAL_COLUMNS = ['activityAnswer', 'answerDescription', 'subActivity', 'answers'];
-const ACTIVITY_HEADERS = ['Name', 'Category', 'Report', 'Follow-up', 'Activity answer', 'Answer description', 'Sub activity', 'Answers (comma-separated)'];
-const ACTIVITY_WIDTHS = [36, 14, 10, 12, 24, 40, 28, 50];
+const OPTIONAL_COLUMNS = ['activityAnswer', 'answerDescription', 'answerCombinable', 'subActivity', 'answers', 'combinableAnswers'];
+const ACTIVITY_HEADERS = ['Name', 'Category', 'Report', 'Follow-up', 'Activity answer', 'Answer description', 'Answer combinable', 'Sub activity', 'Answers (comma-separated)', 'Combinable answers (comma-separated)'];
+const ACTIVITY_WIDTHS = [36, 14, 10, 12, 24, 40, 18, 28, 50, 40];
 const ACTIVITY_DROPDOWNS = [
   { col: 'B', list: `"${CATEGORIES.join(',')}"`, error: `Choose ${CATEGORIES.join(', ')}` },
   { col: 'C', list: '"Yes,No"', error: 'Choose Yes or No' },
   { col: 'D', list: '"Yes,No"', error: 'Choose Yes or No' },
+  { col: 'G', list: '"Yes,No"', error: 'Choose Yes or No' },
 ];
 
 /**
@@ -201,7 +222,7 @@ export function buildActivityTemplate() {
       {
         name: 'Example & Instructions',
         widths: ACTIVITY_WIDTHS,
-        boldRows: [1, 3, 14],
+        boldRows: [1, 3, 15],
         rows: [
           ['EXAMPLE (fill your activities in the "Activities" sheet, not here)'],
           [],
@@ -209,10 +230,11 @@ export function buildActivityTemplate() {
           ['Marathon', 'Riyadah', 'Yes', 'Yes'],
           ['Cleanliness Drive', 'Nazafat', 'Yes', 'No'],
           ['Community Kitchen Project', 'Project', 'No', 'Yes'],
-          ['Eye Camp', 'Tibb', 'No', 'Yes', 'Conducted', 'Camp held as planned', 'Eye test', 'Normal, Needs glasses, Referred to doctor'],
-          ['Eye Camp', '', '', '', 'Postponed', 'Camp moved to a later date', 'Glasses given', 'Yes, No'],
-          ['World Diabetes Day', 'Tibb', 'Yes', 'Yes', '', '', 'Sugar test', 'Normal, High, Low'],
-          ['World Diabetes Day', '', '', '', '', '', 'Awareness talk', 'Done, Not done'],
+          ['Eye Camp', 'Tibb', 'No', 'Yes', 'Conducted', 'Camp held as planned', 'No', 'Eye test', 'Normal, Needs glasses, Referred to doctor', 'Referred to doctor'],
+          ['Eye Camp', '', '', '', 'Postponed', 'Camp moved to a later date', 'No', 'Glasses given', 'Yes, No'],
+          ['Eye Camp', '', '', '', 'Photos sent', 'Photos shared on the group', 'Yes'],
+          ['World Diabetes Day', 'Tibb', 'Yes', 'Yes', '', '', '', 'Sugar test', 'Normal, High, Low'],
+          ['World Diabetes Day', '', '', '', '', '', '', 'Awareness talk', 'Done, Not done'],
           [],
           [],
           [],
@@ -223,8 +245,9 @@ export function buildActivityTemplate() {
           ['Follow-up: Yes = shown in the Follow-up tab, No = not shown.'],
           ['At least one of Report / Follow-up must be Yes.'],
           ['Activity answer: one answer of the activity itself per row (optional). Answer description: seen only by the Super Admin (optional).'],
+          ['Answer combinable: Yes = the JC can tick this answer together with other answers. No or empty = normal answer (the JC picks only one normal answer).'],
           ['Sub activity and Answers are optional. Answers of a sub activity are separated by commas.'],
-          [`"${OTHER_ANSWER}" is always offered to the JC as an answer, so do not add it.`],
+          ['Combinable answers: answers of that sub activity (also listed in Answers) that the JC can tick together with others, separated by commas.'],
           ['For more activity answers or sub activities of the same activity, add more rows with the same Name; Category, Report and Follow-up are needed only on its first row.'],
           ['If the activity already exists, its new answers / sub activities are added (nothing else changes). An existing activity with nothing new is listed as failed.'],
           ['Only the first sheet ("Activities") is uploaded. Rows with mistakes are skipped and listed after upload.'],
@@ -238,28 +261,32 @@ router.get('/bulk/template', adminOnly, async (req, res) => {
   sendWorkbook(res, await buildActivityTemplate(), 'Activities_upload_format.xlsx');
 });
 
-/** Adds a sub activity (or its missing answers) to a list. Returns { list, added } or { error }. */
-function mergeSub(list, name, answers) {
-  const next = list.map((s) => ({ ...s, answers: [...s.answers] }));
+/**
+ * Adds a sub activity (or its missing answers) to a list. `combinable` marks new answers as combinable
+ * (answers already there keep their setting). Returns { list, added } or { error }.
+ */
+function mergeSub(list, name, answers, combinable = []) {
+  const next = list.map((s) => ({ ...s, answers: [...s.answers], combinable: [...(s.combinable || [])] }));
   const sub = next.find((s) => s.name.toLowerCase() === name.toLowerCase());
   if (!sub) {
     if (next.length >= MAX_SUB_ACTIVITIES) return { error: `At most ${MAX_SUB_ACTIVITIES} sub activities per activity` };
-    next.push({ name, answers });
+    next.push({ name, answers, combinable });
     return { list: next, added: answers.length ? `sub activity ${name} (${answers.join(', ')})` : `sub activity ${name}` };
   }
   const missing = answers.filter((a) => !sub.answers.some((x) => x.toLowerCase() === a.toLowerCase()));
   if (!missing.length) return { list: next, added: '' };
   sub.answers.push(...missing);
+  sub.combinable.push(...combinableOf(missing, combinable));
   const err = answerError(sub.answers, sub.name);
   if (err) return { error: err };
   return { list: next, added: `answers ${missing.join(', ')} to ${sub.name}` };
 }
 
 /** Adds one answer of the activity itself. Returns { list, added } or { error }. */
-function mergeAnswer(list, text, description) {
+function mergeAnswer(list, text, description, combinable = false) {
   if (list.some((a) => a.text.toLowerCase() === text.toLowerCase())) return { list, added: '' };
   if (list.length >= MAX_ANSWERS) return { error: `At most ${MAX_ANSWERS} answers per activity` };
-  return { list: [...list, { text, description }], added: `answer ${text}` };
+  return { list: [...list, { text, description, combinable }], added: `answer ${text}` };
 }
 
 router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
@@ -283,12 +310,18 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     const answerDescription = values.answerDescription.trim();
     if (!answerText && answerDescription) { fail('Answer description is given but Activity answer is missing'); continue; }
     if (answerText.length > 100) { fail('Activity answer is too long (max 100 characters)'); continue; }
-    if (answerText.toLowerCase() === OTHER_ANSWER.toLowerCase()) { fail(`"${OTHER_ANSWER}" is always offered; do not add it as an answer`); continue; }
+    const answerCombinable = values.answerCombinable ? yesNoCell(values.answerCombinable) : false;
+    if (answerCombinable === null) { fail('Answer combinable must be Yes or No'); continue; }
+    if (!answerText && answerCombinable) { fail('Answer combinable is given but Activity answer is missing'); continue; }
     if (answerDescription.length > 2000) { fail('Answer description is too long (max 2000 characters)'); continue; }
 
     const subName = values.subActivity.replace(/\s+/g, ' ').trim();
     const answers = cleanAnswers(values.answers.split(','));
     if (!subName && values.answers) { fail('Answers are given but Sub activity is missing'); continue; }
+    const combinableList = cleanAnswers(values.combinableAnswers.split(','));
+    const notListed = combinableList.filter((c) => !answers.some((a) => a.toLowerCase() === c.toLowerCase()));
+    if (notListed.length) { fail(`Combinable answers must also be in Answers: ${notListed.join(', ')}`); continue; }
+    const combinable = combinableOf(answers, combinableList);
     if (subName.length > 100) { fail('Sub activity name is too long (max 100 characters)'); continue; }
     const ansErr = subName && answerError(answers, subName);
     if (ansErr) { fail(ansErr); continue; }
@@ -298,9 +331,9 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     if (current) {
       // Existing activity (in the database, or created by an earlier row of this file): add what is new.
       if (!subName && !answerText) { fail(seen.has(key) ? `Same activity as row ${seen.get(key)}` : 'This activity already exists'); continue; }
-      const ans = answerText ? mergeAnswer(current.answers || [], answerText, answerDescription) : { list: current.answers || [], added: '' };
+      const ans = answerText ? mergeAnswer(current.answers || [], answerText, answerDescription, answerCombinable) : { list: current.answers || [], added: '' };
       if (ans.error) { fail(ans.error); continue; }
-      const sub = subName ? mergeSub(current.subActivities || [], subName, answers) : { list: current.subActivities || [], added: '' };
+      const sub = subName ? mergeSub(current.subActivities || [], subName, answers, combinable) : { list: current.subActivities || [], added: '' };
       if (sub.error) { fail(sub.error); continue; }
       const added = [ans.added, sub.added].filter(Boolean).join(' and ');
       if (!added) { fail('These answers / sub activity already exist (nothing added)'); continue; }
@@ -341,8 +374,8 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
         category,
         showInReport,
         showInFollowUp,
-        answers: answerText ? [{ text: answerText, description: answerDescription }] : [],
-        subActivities: subName ? [{ name: subName, answers }] : [],
+        answers: answerText ? [{ text: answerText, description: answerDescription, combinable: answerCombinable }] : [],
+        subActivities: subName ? [{ name: subName, answers, combinable }] : [],
       });
       byName.set(key, activity.toObject());
       seen.set(key, rowNumber);
@@ -358,7 +391,7 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
         sheetName: 'Activities',
         headers: [...ACTIVITY_HEADERS, 'Error'],
         widths: [...ACTIVITY_WIDTHS, 50],
-        rows: failed.map((f) => [f.name, f.category, f.report, f.followUp, f.activityAnswer, f.answerDescription, f.subActivity, f.answers, `Row ${f.row}: ${f.reason}`]),
+        rows: failed.map((f) => [f.name, f.category, f.report, f.followUp, f.activityAnswer, f.answerDescription, f.answerCombinable, f.subActivity, f.answers, f.combinableAnswers, `Row ${f.row}: ${f.reason}`]),
         validations: ACTIVITY_DROPDOWNS,
       })).toString('base64')
     : null;

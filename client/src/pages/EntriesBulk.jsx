@@ -7,12 +7,14 @@ import NotAvailable from '../components/NotAvailable';
 import Alert from '../components/Alert';
 import { groupByCategory, isMovedActivity } from '../categories';
 import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
+import { activityRules, breaksRules, pickAnswer } from '../components/SubActivities';
+import { textMode } from '../fieldRules';
 
 /**
  * Report / Follow-up Bulk: pick a Jamiat and an activity, then fill or edit every Jamaat in one table and save
- * all changed rows at once. Only the activity's own answers (no "Other"), date, text fields (Follow-up:
- * description, issues; Report: remarks) and extra activities (Report: with dates) are edited here;
- * "Other" and sub activity answers already on an entry are kept by the server.
+ * all changed rows at once. Only the activity's own answers (one, plus combinable ones), date, text fields
+ * (Follow-up: description, issues; Report: remarks) and extra activities (Report: with dates) are edited here;
+ * a legacy "Other" and sub activity answers already on an entry are kept by the server.
  */
 
 const BULK = {
@@ -62,8 +64,11 @@ const comparable = (cfg, d) => ({
   extras: cleanExtras(d.extras),
 });
 
-/** Multi-select dropdown with checkboxes (answers of the main activity). */
-function MultiSelect({ options, value, onChange, disabled }) {
+/**
+ * Answer dropdown (answers of the main activity): normal answers are radio buttons (one only, click again to
+ * clear), combinable answers are tick boxes that can go with the answers their combine list allows.
+ */
+function AnswerSelect({ options, rules, value, onChange, disabled }) {
   const [pos, setPos] = useState(null); // fixed position of the open list (it floats over the scrolling table)
   const open = Boolean(pos);
   const boxRef = useRef(null);
@@ -91,9 +96,13 @@ function MultiSelect({ options, value, onChange, disabled }) {
       window.removeEventListener('resize', close);
     };
   }, [open]);
-  const toggle = (text) => onChange(value.includes(text) ? value.filter((v) => v !== text) : options.filter((o) => o === text || value.includes(o)));
   // Answers saved earlier but since removed by the Super Admin stay shown (and can be unticked).
   const all = [...options, ...value.filter((v) => !options.includes(v))];
+  const toggle = (text) => {
+    const next = pickAnswer(value, text, rules);
+    onChange(all.filter((o) => next.includes(o)));
+  };
+  const tooMany = breaksRules(value, rules);
 
   return (
     <div ref={boxRef}>
@@ -101,7 +110,8 @@ function MultiSelect({ options, value, onChange, disabled }) {
         type="button"
         disabled={disabled}
         onClick={() => (open ? close() : openList())}
-        className="flex min-h-[38px] w-full items-center justify-between gap-2 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-left text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100"
+        className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-md border bg-white px-2 py-1.5 text-left text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100 ${tooMany ? 'border-amber-400' : 'border-slate-300'}`}
+        title={tooMany ? 'Answers from before that cannot be picked together now: pick again' : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
@@ -122,14 +132,18 @@ function MultiSelect({ options, value, onChange, disabled }) {
         <ul
           ref={listRef}
           role="listbox"
-          aria-multiselectable="true"
+          aria-multiselectable={rules.size > 0}
           style={pos}
           className="fixed z-40 max-h-64 overflow-auto rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg"
         >
           {all.map((o) => (
             <li key={o}>
               <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-slate-50">
-                <input type="checkbox" checked={value.includes(o)} onChange={() => toggle(o)} />
+                {rules.has(o) ? (
+                  <input type="checkbox" checked={value.includes(o)} onChange={() => toggle(o)} />
+                ) : (
+                  <input type="radio" checked={value.includes(o)} onChange={() => {}} onClick={() => toggle(o)} />
+                )}
                 <span>{o}</span>
                 {!options.includes(o) && <span className="text-xs text-slate-400">(removed)</span>}
               </label>
@@ -301,6 +315,16 @@ export default function EntriesBulk({ kind }) {
   const term = search.trim().toLowerCase();
   const rows = data ? data.rows.filter((r) => !term || r.jamaat.name.toLowerCase().includes(term)) : [];
   const answerOptions = data ? data.activity.answers.map((a) => a.text) : [];
+  const answerRules = activityRules(data ? data.activity.answers : []);
+  // Date setting of the activity: required (default), optional or hidden (no date column).
+  const dateMode = data?.activity.dateMode || 'required';
+  const showDate = dateMode !== 'hidden';
+  // Text box columns: left out only when the box is hidden for every answer. Each row follows its own answers.
+  const textRule = (key) => data?.activity.textFieldRules?.[key];
+  const textCols = cfg.texts.filter((t) => {
+    const r = textRule(t.key);
+    return (r?.mode || 'optional') !== 'hidden' || (r?.byAnswer || []).some((x) => x.mode !== 'hidden');
+  });
   const filledCount = data ? data.rows.filter((r) => r.entry).length : 0;
 
   return (
@@ -359,7 +383,7 @@ export default function EntriesBulk({ kind }) {
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-slate-600">
               <b>{data.activity.name}</b> in <b>{data.jamiat.name}</b>: {data.rows.length} Jamaats, {filledCount} already filled.
-              {data.activity.defaultDate && <> New rows start with the date {toInputDate(data.activity.defaultDate).split('-').reverse().join('-')}.</>}
+              {showDate && data.activity.defaultDate && <> New rows start with the date {toInputDate(data.activity.defaultDate).split('-').reverse().join('-')}.</>}
             </p>
             <input type="search" className="input max-w-xs" placeholder="Search Jamaat" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search Jamaat" />
           </div>
@@ -369,9 +393,9 @@ export default function EntriesBulk({ kind }) {
                 <tr>
                   <th className="th w-10">#</th>
                   <th className="th min-w-[150px]">Jamaat</th>
-                  <th className="th min-w-[150px]">{cfg.dateLabel} *</th>
+                  {showDate && <th className="th min-w-[150px]">{cfg.dateLabel}{dateMode === 'required' ? ' *' : ' (optional)'}</th>}
                   <th className="th min-w-[200px]">Answers</th>
-                  {cfg.texts.map((t) => (
+                  {textCols.map((t) => (
                     <th key={t.key} className="th min-w-[180px]">{t.label}</th>
                   ))}
                   <th className={`th ${cfg.extraDates ? 'min-w-[320px]' : 'min-w-[190px]'}`}>Extra activities{cfg.extraDates && ' (name + date)'}</th>
@@ -411,24 +435,40 @@ export default function EntriesBulk({ kind }) {
                         {r.entry?.hasSubAnswers && <p className="mt-1 text-xs text-slate-500">Sub activity answers kept as they are</p>}
                         {err && <p className="mt-1 text-xs font-medium text-red-700">{err}</p>}
                       </td>
-                      <td className="td">
-                        <input
-                          type="date"
-                          className="input !py-1"
-                          value={d.date}
-                          max={cfg.noFuture ? todayInput() : undefined}
-                          disabled={locked}
-                          onChange={(e) => setField(id, 'date', e.target.value)}
-                        />
-                      </td>
-                      <td className="td">
-                        <MultiSelect options={answerOptions} value={d.answers} disabled={locked} onChange={(v) => setField(id, 'answers', v)} />
-                      </td>
-                      {cfg.texts.map((t) => (
-                        <td key={t.key} className="td">
-                          <textarea className="input !py-1" rows={2} value={d[t.key]} disabled={locked} onChange={(e) => setField(id, t.key, e.target.value)} />
+                      {showDate && (
+                        <td className="td">
+                          <input
+                            type="date"
+                            className="input !py-1"
+                            value={d.date}
+                            max={cfg.noFuture ? todayInput() : undefined}
+                            disabled={locked}
+                            onChange={(e) => setField(id, 'date', e.target.value)}
+                          />
                         </td>
-                      ))}
+                      )}
+                      <td className="td">
+                        <AnswerSelect options={answerOptions} rules={answerRules} value={d.answers} disabled={locked} onChange={(v) => setField(id, 'answers', v)} />
+                      </td>
+                      {textCols.map((t) => {
+                        const mode = textMode(data.activity, t.key, d.answers);
+                        return (
+                          <td key={t.key} className="td">
+                            {mode === 'hidden' ? (
+                              <span className="text-xs text-slate-400" title="Not needed for the picked answer">—</span>
+                            ) : (
+                              <textarea
+                                className="input !py-1"
+                                rows={2}
+                                value={d[t.key]}
+                                disabled={locked}
+                                placeholder={mode === 'required' ? 'Required' : 'Optional'}
+                                onChange={(e) => setField(id, t.key, e.target.value)}
+                              />
+                            )}
+                          </td>
+                        );
+                      })}
                       <td className="td">
                         <ExtrasInput value={d.extras} withDate={cfg.extraDates} disabled={locked} onChange={(v) => setField(id, 'extras', v)} />
                       </td>
@@ -437,7 +477,7 @@ export default function EntriesBulk({ kind }) {
                 })}
                 {!rows.length && (
                   <tr>
-                    <td colSpan={5 + cfg.texts.length} className="td py-8 text-center text-slate-400">{data.rows.length ? 'No Jamaat matches the search' : 'This Jamiat has no active Jamaats'}</td>
+                    <td colSpan={(showDate ? 5 : 4) + textCols.length} className="td py-8 text-center text-slate-400">{data.rows.length ? 'No Jamaat matches the search' : 'This Jamiat has no active Jamaats'}</td>
                   </tr>
                 )}
               </tbody>
@@ -449,7 +489,7 @@ export default function EntriesBulk({ kind }) {
             <div className="mx-auto flex max-w-7xl items-center justify-end gap-3 px-4 py-3">
               <span className="mr-auto text-sm text-slate-600">
                 {dirty ? `${changedIds.length} row(s) changed` : 'No changes'}
-                <span className="ml-2 text-xs text-slate-400">Only changed rows are saved. A row needs a {cfg.dateLabel}{cfg.noFuture && ' (not in the future)'}{cfg.extraDates && '; each extra activity needs a name and a date'}.</span>
+                <span className="ml-2 text-xs text-slate-400">Only changed rows are saved.{dateMode === 'required' && <> A row needs a {cfg.dateLabel}{cfg.noFuture && ' (not in the future)'}.</>}{cfg.extraDates && ' Each extra activity needs a name and a date.'}</span>
               </span>
               <button
                 type="button"

@@ -6,13 +6,14 @@ import Jamaat from '../models/Jamaat.js';
 import Jamiat from '../models/Jamiat.js';
 import Activity from '../models/Activity.js';
 import { readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
+import { applyTextFieldRules } from '../utils/fieldRules.js';
 import { activityLabel, NOT_DELETED } from '../models/entryActivity.js';
 import { isValidId } from '../utils/http.js';
 import { formatDate } from '../utils/dates.js';
 import { audit } from '../utils/audit.js';
 import { movedActivityIds, movedFilter } from '../utils/moved.js';
 import { can, getAccess, hasAnyAccess, scopeFilter } from '../utils/access.js';
-import { readPayload as readReportPayload, reportSnapshot } from './reports.js';
+import { CONDUCTED_DATE_REQUIRED, readPayload as readReportPayload, reportSnapshot } from './reports.js';
 import { followUpSnapshot } from './followups.js';
 
 /**
@@ -29,8 +30,8 @@ const POPULATE = [
   { path: 'jamiat', select: 'name' },
   { path: 'jamaat', select: 'name' },
   // subActivities / answers (without the Super Admin-only descriptions): the move form asks the sub activity answers afresh (they start empty).
-  { path: 'activity', select: 'name category subActivities answers.text answers._id' },
-  { path: 'inPlaceOf', select: 'name category' },
+  { path: 'activity', select: 'name category subActivities reportDateMode textFieldRules answers.text answers._id answers.combinable answers.combinesWithAll answers.combinesWith' },
+  { path: 'inPlaceOf', select: 'name category reportDateMode textFieldRules' },
   { path: 'createdBy', select: 'name mobile' },
 ];
 
@@ -117,6 +118,15 @@ router.post('/:id', async (req, res) => {
   const main = readActivityAnswers(req.body?.activityAnswers, listed);
   if (main.error) return res.status(400).json({ message: main.error });
 
+  // Report date setting of the activity (a new activity done "in place of" one follows that one).
+  const dateActivity = listed || (followUp.inPlaceOf ? await Activity.findById(followUp.inPlaceOf).select('reportDateMode textFieldRules').lean() : null);
+  const dateMode = dateActivity?.reportDateMode || 'required';
+  if (dateMode === 'hidden') data.conductedDate = null;
+  else if (dateMode === 'required' && !data.conductedDate) return res.status(400).json({ message: CONDUCTED_DATE_REQUIRED });
+  // Remarks box: the activity's setting and the picked answers.
+  const textError = applyTextFieldRules(data, ['remarks'], dateActivity, main.activityAnswers?.answers);
+  if (textError) return res.status(400).json({ message: textError });
+
   if (!(await Jamaat.exists({ _id: followUp.jamaat, isActive: true }))) return res.status(400).json({ message: 'Jamaat not found or inactive' });
   if (!(await Jamiat.exists({ _id: followUp.jamiat, isActive: true }))) return res.status(400).json({ message: 'This Jamiat is inactive' });
 
@@ -124,7 +134,7 @@ router.post('/:id', async (req, res) => {
   const existing = await findReport(followUp.jamaat, activityKey);
   if (existing) {
     return res.status(409).json({
-      message: `A Report entry for this activity in this Jamaat already exists (dated ${formatDate(existing.conductedDate)}, entered by ${existing.createdBy?.name || 'unknown'}).`,
+      message: `A Report entry for this activity in this Jamaat already exists (${existing.conductedDate ? `dated ${formatDate(existing.conductedDate)}, ` : ''}entered by ${existing.createdBy?.name || 'unknown'}).`,
     });
   }
 

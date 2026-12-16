@@ -11,6 +11,7 @@ import { parseDateOnly, formatDate } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
 import { attachEditedAt, audit, recordHistory } from '../utils/audit.js';
 import { publicAnswers, readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
+import { applyTextFieldRules } from '../utils/fieldRules.js';
 import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
 import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
 
@@ -162,6 +163,9 @@ export async function buildEntriesWorkbook(cfg, items, { layout = 'all', jamiat 
  * @param {string} cfg.title  'Report' | 'Follow-up' (messages and audit log)
  * @param {'showInReport'|'showInFollowUp'} cfg.activityFlag  which activities are allowed
  * @param {string} cfg.dateField   main date field used for sorting / date filters
+ * @param {'reportDateMode'|'followUpDateMode'} cfg.dateModeField  activity field: date required / optional / hidden
+ * @param {string} cfg.dateRequired  message when the date is required but missing
+ * @param {string[]} cfg.textFields  text boxes ruled by the activity's textFieldRules (Required / Optional / Hidden)
  * @param {(body:any)=>({data?:object,error?:string})} cfg.readPayload  validates type-specific fields
  * @param {(doc:any)=>object} cfg.snapshot  readable copy of an entry for the audit log
  * @param {string} cfg.exportName
@@ -267,6 +271,7 @@ export function createEntryRouter(cfg) {
       if (!inPlaceOf) return { error: '"In place of" activity not found or not available here' };
     }
     return {
+      inPlaceOf,
       fields: {
         activity: null,
         customActivity: custom,
@@ -287,7 +292,7 @@ export function createEntryRouter(cfg) {
   function duplicateMessage(dup) {
     return (
       `A ${cfg.title} entry for ${activityLabel(dup)} in ${dup.jamaat?.name} already exists ` +
-      `(dated ${formatDate(dup[cfg.dateField])}, entered by ${dup.createdBy?.name || 'unknown'}). ` +
+      `(${dup[cfg.dateField] ? `dated ${formatDate(dup[cfg.dateField])}, ` : ''}entered by ${dup.createdBy?.name || 'unknown'}). ` +
       'Edit that entry instead of adding a new one.'
     );
   }
@@ -329,6 +334,12 @@ export function createEntryRouter(cfg) {
       };
     }
 
+    // Date setting of the activity (a new activity done "in place of" one follows that one; otherwise required).
+    // Hidden: no date box, a date saved earlier is kept.
+    const mode = (act.listed || act.inPlaceOf)?.[cfg.dateModeField] || 'required';
+    if (mode === 'hidden') data[cfg.dateField] = existing?.[cfg.dateField] ?? null;
+    else if (mode === 'required' && !data[cfg.dateField]) return { error: cfg.dateRequired };
+
     // One live entry per Jamaat per activity (any date).
     const dup = await findDuplicate(jamaat._id, act.fields.activityKey, excludeId);
     if (dup) return { status: 409, error: duplicateMessage(dup) };
@@ -336,10 +347,15 @@ export function createEntryRouter(cfg) {
     // Sub activity answers (listed activities only). Answers saved earlier on this entry stay allowed
     // even if the Super Admin has since removed that sub activity / answer.
     const sameActivity = act.listed && existing && String(existing.activity) === String(act.listed._id);
-    const sub = readSubAnswers(body.subAnswers, act.listed || null, sameActivity ? existing.subAnswers : []);
+    // Bulk cannot edit sub activity answers, so the ones it resends unchanged skip the one-answer rule.
+    const sub = readSubAnswers(body.subAnswers, act.listed || null, sameActivity ? existing.subAnswers : [], { keepUnchanged: Boolean(req.bulkKeepSub) });
     if (sub.error) return { error: sub.error };
     const main = readActivityAnswers(body.activityAnswers, act.listed || null, sameActivity ? existing.activityAnswers : null);
     if (main.error) return { error: main.error };
+
+    // Text boxes follow the activity's settings and the picked answers (a new activity: its "in place of" one).
+    const textError = applyTextFieldRules(data, cfg.textFields, act.listed || act.inPlaceOf, main.activityAnswers?.answers, existing);
+    if (textError) return { error: textError };
 
     return {
       doc: { ...data, ...act.fields, activityAnswers: main.activityAnswers, subAnswers: sub.subAnswers, jamaat: jamaat._id, jamiat: jamaat.jamiat },
@@ -476,9 +492,9 @@ export function createEntryRouter(cfg) {
   });
 
   // ---------- Bulk: one Jamiat + one listed activity, every active Jamaat in one table ----------
-  // Only the main answers (no "Other"), date, text fields (Follow-up: description, issues; Report: remarks)
-  // and extra activities (Report: with dates) are edited here.
-  // "Other" and sub activity answers already on an entry are kept as they are.
+  // Only the main answers (one, plus combinable ones), date, text fields (Follow-up: description, issues;
+  // Report: remarks) and extra activities (Report: with dates) are edited here.
+  // A legacy "Other" and sub activity answers already on an entry are kept as they are.
   {
     const BULK_MAX = 1000;
     const isReport = module === 'report';
@@ -531,7 +547,7 @@ export function createEntryRouter(cfg) {
       });
       res.json({
         jamiat: { _id: jamiat._id, name: jamiat.name },
-        activity: { _id: activity._id, name: activity.name, category: activity.category, answers: publicAnswers(activity.answers), defaultDate: (isReport ? activity.reportDate : activity.followUpDate) || null },
+        activity: { _id: activity._id, name: activity.name, category: activity.category, answers: publicAnswers(activity.answers), defaultDate: (isReport ? activity.reportDate : activity.followUpDate) || null, dateMode: activity[cfg.dateModeField] || 'required', textFieldRules: activity.textFieldRules || null },
         rows,
       });
     });
@@ -590,6 +606,7 @@ export function createEntryRouter(cfg) {
           };
           const rowReq = Object.create(req);
           rowReq.body = body;
+          rowReq.bulkKeepSub = true;
           const { doc, error } = await buildDoc(rowReq, existing ? 'update' : 'create', existing);
           if (error) {
             fail(error);

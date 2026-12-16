@@ -8,7 +8,8 @@ const followUpSchema = new mongoose.Schema(
     jamiat: { type: ObjectId, ref: 'Jamiat', required: true, index: true },
     jamaat: { type: ObjectId, ref: 'Jamaat', required: true, index: true },
     ...activityFields,
-    plannedDate: { type: Date, required: true, index: true },
+    // Optional / hidden for activities whose date setting says so (Activity.followUpDateMode).
+    plannedDate: { type: Date, default: null, index: true },
     issues: { type: String, trim: true, default: '' },
     description: { type: String, trim: true, default: '' },
     extraActivities: [

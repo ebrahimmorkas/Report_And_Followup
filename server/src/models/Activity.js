@@ -3,6 +3,18 @@ import mongoose from 'mongoose';
 /** Activity categories. */
 export const CATEGORIES = ['Tibb', 'Riyadah', 'Nazafat', 'Project'];
 
+/** Date setting of an activity's Report / Follow-up date. */
+export const DATE_MODES = ['required', 'optional', 'hidden'];
+
+/** One text box rule: default mode + a different mode for chosen activity answers (by answer text). */
+const textRuleSchema = new mongoose.Schema(
+  {
+    mode: { type: String, enum: DATE_MODES, default: 'optional' },
+    byAnswer: [{ _id: false, answer: { type: String, trim: true }, mode: { type: String, enum: DATE_MODES } }],
+  },
+  { _id: false }
+);
+
 const activitySchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -11,20 +23,40 @@ const activitySchema = new mongoose.Schema(
     showInFollowUp: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
     // Optional answers of the activity itself; description is seen only by the Super Admin.
-    // "Other" is always offered too (not stored here).
+    // The JC picks ONE answer; answers marked combinable can also be ticked alongside it (and each other).
+    // A combinable answer goes with every other answer (combinesWithAll, also answers added later), or only
+    // with the answers in combinesWith. Two answers go together only if neither one's list forbids the other.
     answers: [
       {
         text: { type: String, required: true, trim: true },
         description: { type: String, trim: true, default: '' },
+        combinable: { type: Boolean, default: false },
+        combinesWithAll: { type: Boolean, default: true },
+        combinesWith: [{ type: String, trim: true }],
       },
     ],
-    // Optional sub activities, each with its own answers. "Other" is always offered too (not stored here).
+    // Optional sub activities, each with its own answers (same one-answer rule).
+    // combinable = the answers (texts, from `answers`) that may be ticked together with others.
+    // combineRules = a combinable answer that goes only with some answers; one without a rule goes with all.
     subActivities: [
       {
         name: { type: String, required: true, trim: true },
         answers: [{ type: String, trim: true }],
+        combinable: [{ type: String, trim: true }],
+        combineRules: [{ _id: false, answer: { type: String, trim: true }, with: [{ type: String, trim: true }] }],
       },
     ],
+    // Main date of entries of this activity: required (default), optional, or hidden (no date box; dates saved
+    // earlier are kept). Report = conducted date, Follow-up = planned date.
+    reportDateMode: { type: String, enum: DATE_MODES, default: 'required' },
+    followUpDateMode: { type: String, enum: DATE_MODES, default: 'required' },
+    // Text boxes of entries (Follow-up: description, issues; Report: remarks): default mode plus a different
+    // mode for chosen activity answers (see utils/fieldRules.js). Default optional = as before.
+    textFieldRules: {
+      description: { type: textRuleSchema, default: () => ({}) },
+      issues: { type: textRuleSchema, default: () => ({}) },
+      remarks: { type: textRuleSchema, default: () => ({}) },
+    },
     // Set when the Super Admin moves the activity from Follow-up to Report: Report ticked ON (was OFF), or
     // Follow-up ticked OFF while Report stays ON. Cleared when Report is ticked OFF or Follow-up ticked ON again.
     // Follow-ups of such activities appear only in the JC's "Ready for Report" list.

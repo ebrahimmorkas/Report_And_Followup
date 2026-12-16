@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, toInputDate, todayInput } from '../api';
 import { useActivities, useJamaats, useJamiats } from '../hooks';
 import Alert from '../components/Alert';
-import { KINDS } from './entryKinds';
+import { dateModeOf, KINDS } from './entryKinds';
+import { modeSuffix, textMode } from '../fieldRules';
 import { CATEGORIES, groupByCategory, isMovedActivity } from '../categories';
 import { useAuth } from '../auth/AuthContext';
 import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
@@ -43,6 +44,13 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
   const [mainState, setMainState] = useState(() => toActivityAnswerState(initial?.activityAnswers));
   const sameAsSaved = Boolean(initial?.activity?._id) && activity === initial.activity._id;
   const selected = isOther ? null : allActivities.find((a) => a._id === activity);
+  // Date setting: of the selected activity, or of the "in place of" activity of a new one.
+  const ruleActivity = selected || (isOther && inPlaceOf ? allActivities.find((a) => a._id === inPlaceOf) : null);
+  const dateMode = dateModeOf(cfg, ruleActivity);
+  // Text boxes shown for the activity's settings and the picked answers (hidden ones are left out).
+  const textBoxes = cfg.textFields
+    .map((f) => ({ ...f, mode: textMode(ruleActivity, f.key, isOther ? [] : mainState.answers) }))
+    .filter((f) => f.mode !== 'hidden');
   // Limited access to the selected Jamiat: only the granted activities / categories.
   const allowed = allowedInJamiat(user, cfg.activityType, perm, jamiat);
   // Moved activities are not offered (their entries come from "Ready for Report"), except the one already
@@ -160,10 +168,14 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
             <option value={OTHER}>+ Other (not in list)</option>
           </select>
         </div>
-        <div>
-          <label className="label">{cfg.dateLabel} *</label>
-          <input type="date" className="input" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} required />
-        </div>
+        {dateMode !== 'hidden' && (
+          <div>
+            <label className="label">
+              {cfg.dateLabel} {dateMode === 'required' ? '*' : <span className="font-normal text-slate-400">(optional)</span>}
+            </label>
+            <input type="date" className="input" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} required={dateMode === 'required'} />
+          </div>
+        )}
       </div>
 
       {isOther && (
@@ -220,20 +232,26 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
         />
       )}
 
-      <div className={`grid gap-4 ${cfg.textFields.length > 1 ? 'sm:grid-cols-2' : ''}`}>
-        {cfg.textFields.map((f) => (
-          <div key={f.key}>
-            <label className="label">{f.label}</label>
-            <textarea
-              className="input"
-              rows={3}
-              maxLength={2000}
-              value={texts[f.key]}
-              onChange={(e) => setTexts((t) => ({ ...t, [f.key]: e.target.value }))}
-            />
-          </div>
-        ))}
-      </div>
+      {textBoxes.length > 0 && (
+        <div className={`grid gap-4 ${textBoxes.length > 1 ? 'sm:grid-cols-2' : ''}`}>
+          {textBoxes.map((f) => (
+            <div key={f.key}>
+              <label className="label">
+                {f.label}
+                {f.mode === 'required' ? ' *' : <span className="font-normal text-slate-400">{modeSuffix(f.mode)}</span>}
+              </label>
+              <textarea
+                className="input"
+                rows={3}
+                maxLength={2000}
+                value={texts[f.key]}
+                required={f.mode === 'required'}
+                onChange={(e) => setTexts((t) => ({ ...t, [f.key]: e.target.value }))}
+              />
+            </div>
+          ))}
+        </div>
+      )}
 
       <div>
         <div className="mb-2 flex items-center justify-between">

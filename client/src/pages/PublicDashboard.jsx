@@ -14,6 +14,8 @@ const REFRESH_MS = 20000;
  */
 const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
 const OTHER_COLOR = '#64748b'; // slate: "Other" is not a predefined answer
+// "Other" is no longer offered to JCs; it is shown only while some entries still have it from before.
+const hasOther = (section) => section.other > 0;
 const seriesColor = (i) => SERIES[i % SERIES.length];
 
 const pct = (n, total) => (total ? Math.round((n / total) * 100) : 0);
@@ -123,7 +125,10 @@ const UsersIcon = (p) => (
 
 /** Tick the answers to count, then download each JC's work (all records, credited to the last saver). */
 function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
-  const options = [...section.answers.map((a, i) => ({ value: a.text, label: a.text, color: seriesColor(i) })), { value: OTHER, label: 'Other', color: OTHER_COLOR }];
+  const options = [
+    ...section.answers.map((a, i) => ({ value: a.text, label: a.text, color: seriesColor(i) })),
+    ...(hasOther(section) ? [{ value: OTHER, label: 'Other', color: OTHER_COLOR }] : []),
+  ];
   const [picked, setPicked] = useState(() => new Set(options.map((o) => o.value)));
   const toggle = (v) =>
     setPicked((cur) => {
@@ -311,7 +316,7 @@ const Key = ({ color, children }) => (
 const linkClass = 'font-medium text-indigo-600 underline decoration-indigo-200 underline-offset-4 hover:text-indigo-800 hover:decoration-indigo-500';
 
 /** Table level 1: one row per Jamiat. Clicking a Jamiat opens its Jamaats. */
-function JamiatRows({ rows, answers, search, onOpen, onOther }) {
+function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
   return (
     <table className="min-w-full text-sm">
       <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
@@ -323,7 +328,7 @@ function JamiatRows({ rows, answers, search, onOpen, onOther }) {
           {answers.map((a) => (
             <th key={a.text} className="px-3 py-3 text-right font-semibold"><Key color={a.color}>{a.text}</Key></th>
           ))}
-          <th className="px-5 py-3 text-right font-semibold"><Key color={OTHER_COLOR}>Other</Key></th>
+          {showOther && <th className="px-5 py-3 text-right font-semibold"><Key color={OTHER_COLOR}>Other</Key></th>}
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
@@ -351,13 +356,15 @@ function JamiatRows({ rows, answers, search, onOpen, onOther }) {
                 <td key={a.text} className={`px-3 py-3 text-right tabular-nums ${n ? 'font-medium text-slate-800' : 'text-slate-300'}`}>{n}</td>
               );
             })}
-            <td className="px-5 py-3 text-right tabular-nums">
-              {r.other ? (
-                <button type="button" className={linkClass} title={`See Other of ${r.name}`} onClick={() => onOther(r)}>{r.other}</button>
-              ) : (
-                <span className="text-slate-300">0</span>
-              )}
-            </td>
+            {showOther && (
+              <td className="px-5 py-3 text-right tabular-nums">
+                {r.other ? (
+                  <button type="button" className={linkClass} title={`See Other of ${r.name}`} onClick={() => onOther(r)}>{r.other}</button>
+                ) : (
+                  <span className="text-slate-300">0</span>
+                )}
+              </td>
+            )}
           </tr>
         ))}
         {rows.length === 0 && (
@@ -373,7 +380,7 @@ function JamiatRows({ rows, answers, search, onOpen, onOther }) {
 }
 
 /** Table level 2: the Jamaats of one Jamiat, with what each answered. */
-function JamaatRows({ rows, loading, answers, search, onOther }) {
+function JamaatRows({ rows, loading, answers, showOther, search, onOther }) {
   return (
     <table className="min-w-full text-sm">
       <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
@@ -383,7 +390,7 @@ function JamaatRows({ rows, loading, answers, search, onOther }) {
           {answers.map((a) => (
             <th key={a.text} className="px-3 py-3 text-center font-semibold"><Key color={a.color}>{a.text}</Key></th>
           ))}
-          <th className="px-5 py-3 text-center font-semibold"><Key color={OTHER_COLOR}>Other</Key></th>
+          {showOther && <th className="px-5 py-3 text-center font-semibold"><Key color={OTHER_COLOR}>Other</Key></th>}
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
@@ -414,13 +421,15 @@ function JamaatRows({ rows, loading, answers, search, onOther }) {
                   )}
                 </td>
               ))}
-              <td className="px-5 py-3 text-center">
-                {j.other ? (
-                  <button type="button" className={linkClass} onClick={() => onOther(j)}>View</button>
-                ) : (
-                  <span className="text-slate-300">—</span>
-                )}
-              </td>
+              {showOther && (
+                <td className="px-5 py-3 text-center">
+                  {j.other ? (
+                    <button type="button" className={linkClass} onClick={() => onOther(j)}>View</button>
+                  ) : (
+                    <span className="text-slate-300">—</span>
+                  )}
+                </td>
+              )}
             </tr>
           ))}
         {!loading && rows.length === 0 && (
@@ -537,15 +546,15 @@ function DrillTable({ token, section, answers, updatedAt, onOther }) {
           {answers.map((a) => (
             <Key key={a.text} color={a.color}>{a.text}</Key>
           ))}
-          <Key color={OTHER_COLOR}>Other</Key>
+          {hasOther(section) && <Key color={OTHER_COLOR}>Other</Key>}
         </div>
       </div>
       {error && open && <div className="bg-red-50 px-5 py-2 text-sm text-red-700">{error}</div>}
       <div className="max-h-[32rem] overflow-auto">
         {open ? (
-          <JamaatRows rows={jamaatRows} loading={!jamaats} answers={answers} search={jamaatSearch.trim()} onOther={setJamaatOther} />
+          <JamaatRows rows={jamaatRows} loading={!jamaats} answers={answers} showOther={hasOther(section)} search={jamaatSearch.trim()} onOther={setJamaatOther} />
         ) : (
-          <JamiatRows rows={jamiatRows} answers={answers} search={jamiatSearch.trim()} onOpen={openJamiat} onOther={onOther} />
+          <JamiatRows rows={jamiatRows} answers={answers} showOther={hasOther(section)} search={jamiatSearch.trim()} onOpen={openJamiat} onOther={onOther} />
         )}
       </div>
       {jamaatOther && <JamaatOtherModal jamaat={jamaatOther} jamiatName={open?.name} onClose={() => setJamaatOther(null)} />}
@@ -586,11 +595,13 @@ function Section({ token, updatedAt, section, total, onExport, onNotTicked, onOt
             <Action icon={SlashIcon} onClick={() => onNotTicked(a.text)} title={`Jamaats that did not tick ${a.text}`}>Not ticked</Action>
           </AnswerCard>
         ))}
-        <AnswerCard color={OTHER_COLOR} label="Other" description="Answered with their own description and issues" value={section.other} total={total}>
-          <Action icon={EyeIcon} onClick={() => onOther()}>View details</Action>
-          <Action icon={DownloadIcon} onClick={() => onExport(OTHER, 'Other')}>Download</Action>
-          <Action icon={SlashIcon} onClick={() => onNotTicked(OTHER)} title="Jamaats that did not tick Other">Not ticked</Action>
-        </AnswerCard>
+        {hasOther(section) && (
+          <AnswerCard color={OTHER_COLOR} label="Other" description="From older entries (no longer offered), with their own description and issues" value={section.other} total={total}>
+            <Action icon={EyeIcon} onClick={() => onOther()}>View details</Action>
+            <Action icon={DownloadIcon} onClick={() => onExport(OTHER, 'Other')}>Download</Action>
+            <Action icon={SlashIcon} onClick={() => onNotTicked(OTHER)} title="Jamaats that did not tick Other">Not ticked</Action>
+          </AnswerCard>
+        )}
         <AnswerCard color="#cbd5e1" label="Not filled" description="Jamaats with no entry yet" value={section.notFilled} total={total}>
           <Action icon={DownloadIcon} onClick={() => onNotTicked('')}>Download list</Action>
         </AnswerCard>

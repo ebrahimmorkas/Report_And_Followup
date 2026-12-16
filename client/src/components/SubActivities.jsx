@@ -1,21 +1,61 @@
 import { useState } from 'react';
 import Modal from './Modal';
 
-/** Always offered as an extra answer; ticking it shows Description and Issues boxes. */
+/**
+ * Legacy answer: no longer offered. Old entries that have it keep it (with its Description and Issues)
+ * and may untick it.
+ */
 export const OTHER_ANSWER = 'Other';
+
+/**
+ * Answer rules of one list: which answers are combinable, and which answers each combinable one goes with.
+ * `withMap`: combinable answer -> list of answers it goes with (missing = goes with every answer).
+ * Two answers can be ticked together only when at least one is combinable and neither forbids the other.
+ */
+export function makeRules(combinable = [], withMap = {}) {
+  const comb = new Set(combinable);
+  const lists = new Map(Object.entries(withMap).map(([a, list]) => [a, new Set(list)]));
+  const allows = (x, y) => !comb.has(x) || !lists.has(x) || lists.get(x).has(y);
+  return {
+    size: comb.size,
+    /** Is `a` combinable? */
+    has: (a) => comb.has(a),
+    /** The answers `a` goes with, or null for all. */
+    withList: (a) => (lists.has(a) ? [...lists.get(a)] : null),
+    compatible: (x, y) => x !== y && (comb.has(x) || comb.has(y)) && allows(x, y) && allows(y, x),
+  };
+}
+
+/** Rules of a sub activity (from the activity's sub activity definition). */
+const subRules = (s) => makeRules(s.combinable || [], Object.fromEntries((s.combineRules || []).map((r) => [r.answer, r.with || []])));
+
+/** Rules of the activity's own answers. */
+export const activityRules = (answers = []) =>
+  makeRules(
+    answers.filter((a) => a.combinable).map((a) => a.text),
+    Object.fromEntries(answers.filter((a) => a.combinable && a.combinesWithAll === false).map((a) => [a.text, a.combinesWith || []]))
+  );
 
 /**
  * Sub activities to show on an entry form: the activity's current ones, plus sub activities / answers the
  * Super Admin removed later but this entry already has saved (marked "removed", still kept on save).
  */
 function definitions(subActivities = [], saved = []) {
-  const defs = subActivities.map((s) => ({ id: String(s._id), name: s.name, answers: [...s.answers], removed: new Set() }));
+  const defs = subActivities.map((s) => ({
+    id: String(s._id),
+    name: s.name,
+    answers: [...s.answers],
+    rules: subRules(s),
+    removed: new Set(),
+    other: false,
+  }));
   for (const p of saved) {
     let def = defs.find((d) => d.id === String(p.subActivity));
     if (!def) {
-      def = { id: String(p.subActivity), name: p.name, answers: [], removed: new Set(), gone: true };
+      def = { id: String(p.subActivity), name: p.name, answers: [], rules: makeRules(), removed: new Set(), gone: true, other: false };
       defs.push(def);
     }
+    if (p.other) def.other = true;
     for (const a of p.answers) {
       if (!def.answers.includes(a)) {
         def.answers.push(a);
@@ -54,11 +94,40 @@ export const toActivityAnswerState = (saved) => (saved ? toOne(saved) : { ...emp
 /** Activity answers form state -> request body (null when nothing ticked). */
 export const toActivityAnswerBody = (v) => (hasAny(v) ? oneBody(v) : null);
 
-/** Tick boxes for one list of answers plus "Other" (with Description + Issues boxes). */
-function AnswerCard({ title, badge, answers, removed = new Set(), value, onChange }) {
+/**
+ * The one-answer rule on a list of answers: clicking a ticked answer unticks it; ticking an answer unticks
+ * every ticked answer that cannot go with it (another normal answer, or one a combine list forbids).
+ * Returns the new answer list.
+ */
+export function pickAnswer(current, answer, rules) {
+  if (current.includes(answer)) return current.filter((x) => x !== answer);
+  return [...current.filter((x) => rules.compatible(x, answer)), answer];
+}
+
+/** True when the ticked answers break the rules (old entries saved before them). */
+export const breaksRules = (answers, rules) => answers.some((x, i) => answers.slice(i + 1).some((y) => !rules.compatible(x, y)));
+
+/** Tooltip of a combinable answer: "Can go with: Done, Video". */
+const withTitle = (a, answers, rules) => {
+  const list = rules.withList(a);
+  if (!list) return 'Can be picked together with any answer';
+  const shown = answers.filter((x) => list.includes(x));
+  return shown.length ? `Can be picked together with: ${shown.join(', ')}` : 'Cannot be picked together with other answers';
+};
+
+/**
+ * One list of answers: normal answers are radio buttons (pick one; click again to clear), combinable answers
+ * are tick boxes that can go with any answer. A legacy "Other" (with Description + Issues) is shown only when
+ * this entry already had it.
+ */
+function AnswerCard({ title, badge, answers, rules = makeRules(), removed = new Set(), showOther = false, value, onChange }) {
   const v = { ...empty, ...value };
   const update = (patch) => onChange({ ...v, ...patch });
-  const toggle = (a) => update({ answers: v.answers.includes(a) ? v.answers.filter((x) => x !== a) : [...v.answers, a] });
+  const normal = answers.filter((a) => !rules.has(a));
+  const extra = answers.filter((a) => rules.has(a));
+  const tooMany = breaksRules(v.answers, rules);
+  const pick = (a) => update({ answers: pickAnswer(v.answers, a, rules) });
+  const note = (a) => removed.has(a) && <span className="text-xs text-slate-400">(removed)</span>;
   return (
     <div className="rounded-md border border-slate-200 p-3">
       {title && (
@@ -67,19 +136,45 @@ function AnswerCard({ title, badge, answers, removed = new Set(), value, onChang
           {badge && <span className="badge ml-2 bg-slate-100 text-slate-500">{badge}</span>}
         </div>
       )}
-      <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-        {answers.map((a) => (
-          <label key={a} className="flex items-center gap-2">
-            <input type="checkbox" checked={v.answers.includes(a)} onChange={() => toggle(a)} />
-            {a}
-            {removed.has(a) && <span className="text-xs text-slate-400">(removed)</span>}
+      {normal.length > 0 && (
+        <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+          {normal.map((a) => (
+            <label key={a} className="flex cursor-pointer items-center gap-2">
+              {/* Radio look, but clicking a picked answer clears it (no name: each is controlled on its own). */}
+              <input type="radio" checked={v.answers.includes(a)} onChange={() => {}} onClick={() => pick(a)} />
+              {a}
+              {note(a)}
+            </label>
+          ))}
+        </div>
+      )}
+      {extra.length > 0 && (
+        <div className={`flex flex-wrap gap-x-5 gap-y-2 text-sm ${normal.length ? 'mt-2 border-t border-slate-100 pt-2' : ''}`}>
+          {normal.length > 0 && <span className="text-xs text-slate-500">Also (optional):</span>}
+          {extra.map((a) => (
+            <label key={a} className="flex items-center gap-2" title={withTitle(a, answers, rules)}>
+              <input type="checkbox" checked={v.answers.includes(a)} onChange={() => pick(a)} />
+              {a}
+              {note(a)}
+            </label>
+          ))}
+        </div>
+      )}
+      {showOther && (
+        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={v.other} onChange={(e) => update({ other: e.target.checked })} />
+            {OTHER_ANSWER}
+            <span className="text-xs text-slate-400">(no longer offered)</span>
           </label>
-        ))}
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={v.other} onChange={(e) => update({ other: e.target.checked })} />
-          {OTHER_ANSWER}
-        </label>
-      </div>
+        </div>
+      )}
+      {tooMany && (
+        <p className="mt-2 text-xs text-amber-700">
+          This entry has answers ticked from before that cannot be picked together now. Click an answer to keep it and drop
+          the ones that do not go with it.
+        </p>
+      )}
       {v.other && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <div>
@@ -96,30 +191,34 @@ function AnswerCard({ title, badge, answers, removed = new Set(), value, onChang
   );
 }
 
+/** The activity's own answers as { answers, rules, removed } for an answer list. */
+export function activityAnswerDefs(activity, saved = null) {
+  const current = (activity?.answers || []).map((a) => a.text);
+  const removed = new Set((saved?.answers || []).filter((a) => !current.includes(a)));
+  return { answers: [...current, ...removed], rules: activityRules(activity?.answers || []), removed };
+}
+
 /**
- * JC input for the activity's own answers (tick one or more, optional). Shown only when the activity has
- * predefined answers, or this entry already has some saved. JCs never see the answer descriptions.
+ * JC input for the activity's own answers (pick one, plus any combinable ones; optional). Shown only when the
+ * activity has predefined answers, or this entry already has some saved. JCs never see the answer descriptions.
  * @param {{ activity: any, saved?: any, value: object, onChange: (v: object) => void }} props
  */
 export function ActivityAnswersInput({ activity, saved = null, value, onChange }) {
-  const current = (activity?.answers || []).map((a) => a.text);
-  const removed = new Set((saved?.answers || []).filter((a) => !current.includes(a)));
-  const answers = [...current, ...removed];
+  const { answers, rules, removed } = activityAnswerDefs(activity, saved);
   if (!answers.length && !saved?.other) return null;
   return (
     <div>
       <div className="mb-2">
         <div className="text-sm font-medium text-slate-700">Answers</div>
-        <div className="text-xs text-slate-500">Optional. Tick one or more; “Other” lets you describe it.</div>
+        <div className="text-xs text-slate-500">Optional. Pick one answer{rules.size ? '; the tick boxes can be added to it' : ''}.</div>
       </div>
-      <AnswerCard answers={answers} removed={removed} value={value} onChange={onChange} />
+      <AnswerCard answers={answers} rules={rules} removed={removed} showOther={Boolean(saved?.other)} value={value} onChange={onChange} />
     </div>
   );
 }
 
 /**
- * JC input: for each sub activity, tick one or more answers (all optional). "Other" shows a Description
- * and an Issues box for that sub activity.
+ * JC input: for each sub activity, pick one answer plus any combinable ones (all optional).
  * @param {{ subActivities: any[], saved?: any[], value: object, onChange: (v: object) => void }} props
  */
 export function SubAnswersInput({ subActivities, saved = [], value, onChange }) {
@@ -129,7 +228,7 @@ export function SubAnswersInput({ subActivities, saved = [], value, onChange }) 
     <div>
       <div className="mb-2">
         <div className="text-sm font-medium text-slate-700">Sub activities</div>
-        <div className="text-xs text-slate-500">Optional. Tick one or more answers for each; “Other” lets you describe it.</div>
+        <div className="text-xs text-slate-500">Optional. Pick one answer for each; tick boxes can be added to it.</div>
       </div>
       <div className="space-y-3">
         {defs.map((d) => (
@@ -138,7 +237,9 @@ export function SubAnswersInput({ subActivities, saved = [], value, onChange }) 
             title={d.name}
             badge={d.gone ? 'removed from list' : ''}
             answers={d.answers}
+            rules={d.rules}
             removed={d.removed}
+            showOther={d.other}
             value={value[d.id]}
             onChange={(v) => onChange({ ...value, [d.id]: v })}
           />

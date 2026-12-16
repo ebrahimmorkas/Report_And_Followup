@@ -8,7 +8,8 @@ const reportSchema = new mongoose.Schema(
     jamiat: { type: ObjectId, ref: 'Jamiat', required: true, index: true },
     jamaat: { type: ObjectId, ref: 'Jamaat', required: true, index: true },
     ...activityFields,
-    conductedDate: { type: Date, required: true, index: true },
+    // Optional / hidden for activities whose date setting says so (Activity.reportDateMode).
+    conductedDate: { type: Date, default: null, index: true },
     remarks: { type: String, trim: true, default: '' },
     extraActivities: [
       {

@@ -26,6 +26,7 @@ export const activityFields = {
     type: new mongoose.Schema(
       {
         answers: [{ type: String, trim: true }],
+        // Legacy: the built-in "Other" answer is no longer offered; old entries keep it (and can untick it).
         other: { type: Boolean, default: false },
         otherDescription: { type: String, trim: true, default: '' },
         otherIssues: { type: String, trim: true, default: '' },

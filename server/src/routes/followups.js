@@ -11,9 +11,11 @@ function readText(body, key, label) {
   return { value };
 }
 
+/** Validates the Follow-up fields. The planned date may be empty here; whether it is required depends on the activity. */
 function readPayload(body) {
-  const plannedDate = parseDateOnly(body.plannedDate);
-  if (!plannedDate) return { error: 'Enter the date on which it will be done' };
+  const given = body.plannedDate !== undefined && body.plannedDate !== null && body.plannedDate !== '';
+  const plannedDate = given ? parseDateOnly(body.plannedDate) : null;
+  if (given && !plannedDate) return { error: 'Invalid planned date' };
 
   const issues = readText(body, 'issues', 'Issues');
   if (issues.error) return issues;
@@ -52,6 +54,9 @@ export const followUpConfig = {
   title: 'Follow-up',
   activityFlag: 'showInFollowUp',
   dateField: 'plannedDate',
+  dateModeField: 'followUpDateMode',
+  textFields: ['description', 'issues'],
+  dateRequired: 'Enter the date on which it will be done',
   readPayload,
   snapshot: followUpSnapshot,
   exportName: 'Follow_Up',

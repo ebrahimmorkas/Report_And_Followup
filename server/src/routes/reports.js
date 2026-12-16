@@ -4,10 +4,15 @@ import { entryCategory } from '../models/entryActivity.js';
 import { activityAnswersText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
 import { parseDateOnly, todayString, formatDate } from '../utils/dates.js';
 
+/** Message when the conducted date is required (activity date setting) but missing. */
+export const CONDUCTED_DATE_REQUIRED = 'Enter the date the activity was conducted';
+
+/** Validates the Report fields. The conducted date may be empty here; whether it is required depends on the activity. */
 export function readPayload(body) {
-  const conductedDate = parseDateOnly(body.conductedDate);
-  if (!conductedDate) return { error: 'Enter the date the activity was conducted' };
-  if (body.conductedDate > todayString()) return { error: 'Conducted date cannot be in the future' };
+  const given = body.conductedDate !== undefined && body.conductedDate !== null && body.conductedDate !== '';
+  const conductedDate = given ? parseDateOnly(body.conductedDate) : null;
+  if (given && !conductedDate) return { error: 'Invalid conducted date' };
+  if (given && body.conductedDate > todayString()) return { error: 'Conducted date cannot be in the future' };
 
   if (body.remarks !== undefined && typeof body.remarks !== 'string') return { error: 'Invalid remarks' };
   const remarks = (body.remarks || '').trim();
@@ -49,6 +54,9 @@ export const reportConfig = {
   title: 'Report',
   activityFlag: 'showInReport',
   dateField: 'conductedDate',
+  dateModeField: 'reportDateMode',
+  textFields: ['remarks'],
+  dateRequired: CONDUCTED_DATE_REQUIRED,
   readPayload,
   snapshot: reportSnapshot,
   exportName: 'Report',

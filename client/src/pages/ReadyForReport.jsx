@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { api, fmtDate, toInputDate, todayInput } from '../api';
+import { modeSuffix, textMode } from '../fieldRules';
 import { useAuth } from '../auth/AuthContext';
 import Alert from '../components/Alert';
 import Modal from '../components/Modal';
@@ -48,7 +49,12 @@ function MoveForm({ item, onSaved, onCancel }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const future = date > today;
+  // Report date setting of the activity (a new activity follows its "in place of" activity).
+  const ruleActivity = item.customActivity ? item.inPlaceOf : item.activity;
+  const dateMode = ruleActivity?.reportDateMode || 'required';
+  // Remarks box: the activity's setting and the picked answers (a new activity has no answers).
+  const remarksMode = textMode(ruleActivity, 'remarks', item.customActivity ? [] : mainState.answers);
+  const future = dateMode !== 'hidden' && date > today;
   const updateExtra = (i, key, value) => setExtras((list) => list.map((e, idx) => (idx === i ? { ...e, [key]: value } : e)));
 
   const onSubmit = async (e) => {
@@ -57,7 +63,7 @@ function MoveForm({ item, onSaved, onCancel }) {
     setError('');
     setBusy(true);
     try {
-      await api.post(`/ready-for-report/${item._id}`, { conductedDate: date, remarks, extraActivities: extras, activityAnswers: toActivityAnswerBody(mainState), subAnswers: toAnswerBody(subState) });
+      await api.post(`/ready-for-report/${item._id}`, { conductedDate: dateMode === 'hidden' ? '' : date, remarks, extraActivities: extras, activityAnswers: toActivityAnswerBody(mainState), subAnswers: toAnswerBody(subState) });
       onSaved();
     } catch (err) {
       setError(err.message);
@@ -74,18 +80,22 @@ function MoveForm({ item, onSaved, onCancel }) {
         <div><span className="text-slate-500">Jamiat:</span> {item.jamiat?.name}</div>
         <div><span className="text-slate-500">Jamaat:</span> <span className="font-medium">{item.jamaat?.name}</span></div>
         <div><span className="text-slate-500">Activity:</span> {item.customActivity || item.activity?.name}</div>
-        <div><span className="text-slate-500">Planned date:</span> {fmtDate(item.plannedDate)}</div>
+        <div><span className="text-slate-500">Planned date:</span> {fmtDate(item.plannedDate) || '—'}</div>
       </div>
 
-      <div>
-        <label className="label">Date conducted *</label>
-        <input type="date" className="input sm:max-w-xs" value={date} onChange={(e) => setDate(e.target.value)} required />
-        {future && (
-          <p className="mt-1 text-sm text-red-600">
-            This date is in the future. Report only after the event is completed; enter the actual date it was conducted.
-          </p>
-        )}
-      </div>
+      {dateMode !== 'hidden' && (
+        <div>
+          <label className="label">
+            Date conducted {dateMode === 'required' ? '*' : <span className="font-normal text-slate-400">(optional)</span>}
+          </label>
+          <input type="date" className="input sm:max-w-xs" value={date} onChange={(e) => setDate(e.target.value)} required={dateMode === 'required'} />
+          {future && (
+            <p className="mt-1 text-sm text-red-600">
+              This date is in the future. Report only after the event is completed; enter the actual date it was conducted.
+            </p>
+          )}
+        </div>
+      )}
 
       {!item.customActivity && item.activity && (
         <ActivityAnswersInput activity={item.activity} value={mainState} onChange={setMainState} />
@@ -95,10 +105,15 @@ function MoveForm({ item, onSaved, onCancel }) {
         <SubAnswersInput subActivities={item.activity.subActivities} value={subState} onChange={setSubState} />
       )}
 
+      {remarksMode !== 'hidden' && (
       <div>
-        <label className="label">Remarks</label>
-        <textarea className="input" rows={3} maxLength={2000} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+        <label className="label">
+          Remarks
+          {remarksMode === 'required' ? ' *' : <span className="font-normal text-slate-400">{modeSuffix(remarksMode)}</span>}
+        </label>
+        <textarea className="input" rows={3} maxLength={2000} value={remarks} required={remarksMode === 'required'} onChange={(e) => setRemarks(e.target.value)} />
       </div>
+      )}
 
       <div>
         <div className="mb-2 flex items-center justify-between">
