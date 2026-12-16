@@ -9,7 +9,7 @@ const ACTION = {
   RESTORE: { label: 'Restored', style: 'bg-amber-50 text-amber-700' },
 };
 
-const fmtDateTime = (v) =>
+export const fmtDateTime = (v) =>
   v ? new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
 /** Readable text for a value stored in an audit snapshot. */
@@ -21,7 +21,7 @@ function show(v) {
 }
 
 /** Popup with the whole history of one record, oldest first. `url` = the API history endpoint. */
-function HistoryModal({ url, title, onClose }) {
+export function HistoryModal({ url, title, onClose }) {
   const [history, setHistory] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {

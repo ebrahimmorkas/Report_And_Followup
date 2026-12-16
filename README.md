@@ -68,3 +68,23 @@ In production the cookie is `Secure`, so serve the app over HTTPS.
   Deployed from the public repo URL, so after each push use **Manual Deploy → Deploy latest commit**.
 - **Website:** Vercel project with root `client` (Vite). `client/vercel.json` forwards `/api/*` to Render, so the
   site and API share one address and the HttpOnly login cookie works. If the Render address changes, update it there.
+
+## Hifz-us-Sehhat app integration
+
+The Saifee Hifz-us-Sehhat app sends cases to the portal; JCs tick **Uploaded / Disbursed / Repaid** and add remarks.
+Every request in both directions is signed: `X-Timestamp` (seconds, UTC) and `X-Signature` = lowercase hex
+HMAC-SHA256 of `<timestamp>.<raw body>` (body empty for GET), rejected with 401 if wrong or more than 5 minutes off.
+
+- **App → portal** (give the app the website address, e.g. `https://report-and-followup.vercel.app`, so `TRUST_PROXY=2` stays right):
+  - `POST /api/integration/hifz/cases` `{ case_no, location_code, location_name, submitted_at }` → 201 new, 200 `duplicate: true` for a repeat, 400 `{ field }` if malformed.
+  - `GET /api/integration/hifz/remarks?changed_since=<ISO with offset>&cursor=<next_cursor>&limit=<1-100>` →
+    `{ remarks: [{ remark_id, case_no, text, written_by, written_at }], next_cursor }`. Remarks are never edited or deleted.
+  - At most 60 requests a minute.
+- **Portal → app:** one POST per tick to `HIFZ_APP_TICK_URL` `{ event_id, case_no, check, occurred_at, by }`, from a queue
+  that retries with growing gaps for 24 hours (404 / 400 answers are not retried). The Super Admin can "Send again".
+- **Location codes:** set on each Jamaat (Jamiat / Jamaat page → "Set code"). A case belongs to the Jamaat with its code;
+  until one has it the case is "Not linked" (Super Admin only). JCs see cases of Jamaats on their Hifz Us Sehhat list.
+- Each case shows the days since submission; after `HIFZ_UPLOAD_TARGET_DAYS` (default 7) without an Uploaded tick it turns red.
+- The older hand-typed test cases were deleted on 2026-12-16 (local and Atlas; JSON backups in `Report and Followup backups`).
+- Env: `HIFZ_INBOUND_SECRET`, `HIFZ_OUTBOUND_SECRET`, `HIFZ_APP_TICK_URL`, optional `HIFZ_ALLOWED_IPS`,
+  `HIFZ_UPLOAD_TARGET_DAYS`. Without the secrets the endpoints answer 503 and ticks wait in the queue.

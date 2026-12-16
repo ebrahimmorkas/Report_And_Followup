@@ -6,6 +6,7 @@ import { ROLES } from '../models/User.js';
 import { isValidId } from '../utils/http.js';
 import { audit } from '../utils/audit.js';
 import { allVisibleJamiatIds } from '../utils/access.js';
+import { CODE_RE, relinkCode } from '../utils/hifzIntegration.js';
 
 const router = Router();
 const adminOnly = requireRole(ROLES.SUPER_ADMIN);
@@ -19,7 +20,7 @@ const readName = (body) => (typeof body?.name === 'string' ? body.name.trim().to
 const jamiatSnap = (j) => ({ Name: j.name, Active: j.isActive ? 'Yes' : 'No' });
 async function jamaatSnap(j) {
   const jamiat = await Jamiat.findById(j.jamiat).select('name').lean();
-  return { Name: j.name, Jamiat: jamiat?.name || '', Active: j.isActive ? 'Yes' : 'No' };
+  return { Name: j.name, Jamiat: jamiat?.name || '', Active: j.isActive ? 'Yes' : 'No', 'Hifz code': j.code || '' };
 }
 
 function handleDuplicate(res, e, message) {
@@ -118,10 +119,26 @@ router.put('/jamaats/:id', adminOnly, async (req, res) => {
     if (!update.name) return res.status(400).json({ message: 'Jamaat name is required' });
   }
   if (typeof req.body?.isActive === 'boolean') update.isActive = req.body.isActive;
+  // Hifz-us-Sehhat location code: four letters, or empty to remove it.
+  let code;
+  if (req.body?.code !== undefined) {
+    code = typeof req.body.code === 'string' ? req.body.code.trim().toUpperCase() : null;
+    if (code === null || (code && !CODE_RE.test(code))) return res.status(400).json({ message: 'The code must be four letters, e.g. INDA' });
+    if (code) {
+      const holder = await Jamaat.findOne({ code, _id: { $ne: req.params.id } }).select('name').lean();
+      if (holder) return res.status(409).json({ message: `Code ${code} is already set on Jamaat ${holder.name}. Remove it there first.` });
+      update.code = code;
+    } else update.$unset = { code: 1 };
+  }
   try {
     const before = await Jamaat.findById(req.params.id).lean();
     if (!before) return res.status(404).json({ message: 'Jamaat not found' });
     const jamaat = await Jamaat.findByIdAndUpdate(req.params.id, update, { new: true });
+    // App cases follow their code: move them to this Jamaat, or back to "Not linked".
+    if (code !== undefined && (before.code || '') !== code) {
+      await relinkCode(before.code);
+      await relinkCode(code);
+    }
     const after = await jamaatSnap(jamaat);
     await audit(req, {
       action: 'UPDATE',

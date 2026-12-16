@@ -3,6 +3,7 @@ import { api, qs } from '../../api';
 import Alert from '../../components/Alert';
 import Modal from '../../components/Modal';
 import { useLive } from '../../live';
+import { HIFZ_CODES, hifzCodeName } from '../../hifzCodes';
 
 /** Small modal form to add or rename a Jamiat/Jamaat. */
 function NameForm({ label, initial, onSubmit, onCancel }) {
@@ -35,6 +36,66 @@ function NameForm({ label, initial, onSubmit, onCancel }) {
   );
 }
 
+/** Sets or removes a Jamaat's Hifz-us-Sehhat location code (four letters). */
+function CodeForm({ jamaat, takenBy, onSubmit, onCancel }) {
+  const [code, setCode] = useState(jamaat.code || '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const value = code.trim().toUpperCase();
+  const submit = async (e, v = value) => {
+    e.preventDefault();
+    if (v && !/^[A-Z]{4}$/.test(v)) return setError('The code must be four letters, e.g. INDA');
+    setBusy(true);
+    setError('');
+    try {
+      await onSubmit(v);
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <Alert>{error}</Alert>
+      <p className="text-sm text-slate-600">
+        Cases from the Hifz-us-Sehhat app with this location code are shown under <b>{jamaat.name}</b>. Changing or removing the code moves
+        those cases too.
+      </p>
+      <div>
+        <label className="label">Hifz-us-Sehhat code</label>
+        <input
+          className="input uppercase"
+          list="hifz-codes"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          maxLength={4}
+          placeholder="e.g. INDA"
+          autoFocus
+        />
+        <datalist id="hifz-codes">
+          {HIFZ_CODES.map(([c, name]) => (
+            <option key={c} value={c}>{`${name}${takenBy[c] && takenBy[c] !== jamaat._id ? ' (already set on another Jamaat)' : ''}`}</option>
+          ))}
+        </datalist>
+        {value && <p className="mt-1 text-xs text-slate-500">{hifzCodeName(value) ? `App location: ${hifzCodeName(value)}` : 'Not one of the 61 known app locations.'}</p>}
+      </div>
+      <div className="flex justify-between gap-2">
+        <span>
+          {jamaat.code && (
+            <button type="button" className="btn-secondary text-red-600" disabled={busy} onClick={(e) => submit(e, '')}>
+              Remove code
+            </button>
+          )}
+        </span>
+        <span className="flex gap-2">
+          <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
+          <button className="btn-primary" disabled={busy}>Save</button>
+        </span>
+      </div>
+    </form>
+  );
+}
+
 const StatusToggle = ({ active, onClick }) => (
   <button
     onClick={onClick}
@@ -52,7 +113,7 @@ export default function Masters() {
   const [jamiatSearch, setJamiatSearch] = useState('');
   const [jamaatSearch, setJamaatSearch] = useState('');
   const [error, setError] = useState('');
-  const [modal, setModal] = useState(null); // { type: 'jamiat'|'jamaat', item? }
+  const [modal, setModal] = useState(null); // { type: 'jamiat'|'jamaat'|'code', item? }
 
   const loadJamiats = useCallback(
     () =>
@@ -106,6 +167,14 @@ export default function Masters() {
     if (type === 'jamaat') loadJamaats();
   };
 
+  const saveCode = async (code) => {
+    await api.put(`/masters/jamaats/${modal.item._id}`, { code });
+    setModal(null);
+    loadJamaats();
+  };
+  // Codes in use on the Jamaats of the selected Jamiat (the server refuses codes used elsewhere).
+  const takenBy = Object.fromEntries(jamaats.filter((j) => j.code).map((j) => [j.code, j._id]));
+
   const shownJamiats = jamiats.filter((j) => j.name.toLowerCase().includes(jamiatSearch.toLowerCase()));
   const shownJamaats = jamaats.filter((j) => j.name.toLowerCase().includes(jamaatSearch.toLowerCase()));
 
@@ -113,7 +182,7 @@ export default function Masters() {
     <div>
       <div className="mb-4">
         <h1 className="text-xl font-semibold">Jamiat / Jamaat</h1>
-        <p className="text-sm text-slate-500">Master list. Inactive items are hidden from JCs when entering data.</p>
+        <p className="text-sm text-slate-500">Master list. Inactive items are hidden from JCs when entering data. “Set code” gives a Jamaat its Hifz-us-Sehhat app location code.</p>
       </div>
       <Alert>{error}</Alert>
 
@@ -162,8 +231,18 @@ export default function Masters() {
             <ul className="max-h-[65vh] divide-y divide-slate-100 overflow-y-auto">
               {shownJamaats.map((j) => (
                 <li key={j._id} className="flex items-center justify-between px-3 py-2 text-sm">
-                  <span>{j.name}</span>
+                  <span>
+                    {j.name}
+                    {j.code && (
+                      <span className="badge ml-2 bg-teal-50 font-mono text-teal-700" title={`Hifz-us-Sehhat code${hifzCodeName(j.code) ? `: ${hifzCodeName(j.code)}` : ''}`}>
+                        {j.code}
+                      </span>
+                    )}
+                  </span>
                   <span className="flex items-center gap-3">
+                    <button className="text-xs text-indigo-600 hover:underline" onClick={() => setModal({ type: 'code', item: j })}>
+                      {j.code ? 'Code' : 'Set code'}
+                    </button>
                     <button className="text-xs text-indigo-600 hover:underline" onClick={() => setModal({ type: 'jamaat', item: j })}>Rename</button>
                     <StatusToggle active={j.isActive} onClick={() => toggle('jamaat', j)} />
                   </span>
@@ -175,7 +254,12 @@ export default function Masters() {
         </div>
       </div>
 
-      {modal && (
+      {modal?.type === 'code' && (
+        <Modal title={`Hifz-us-Sehhat code: ${modal.item.name}`} onClose={() => setModal(null)}>
+          <CodeForm jamaat={modal.item} takenBy={takenBy} onSubmit={saveCode} onCancel={() => setModal(null)} />
+        </Modal>
+      )}
+      {modal && modal.type !== 'code' && (
         <Modal
           title={`${modal.item ? 'Rename' : 'Add'} ${modal.type === 'jamiat' ? 'Jamiat' : 'Jamaat'}`}
           onClose={() => setModal(null)}

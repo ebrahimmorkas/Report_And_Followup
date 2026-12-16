@@ -29,6 +29,8 @@ import { backfillEntries } from './models/entryActivity.js';
 import { startKeepAlive } from './utils/keepAlive.js';
 import { initRealtime } from './utils/realtime.js';
 import Activity from './models/Activity.js';
+import hifzIntegrationRoutes from './routes/hifzIntegration.js';
+import { startHifzSender } from './utils/hifzIntegration.js';
 
 /**
  * Brings indexes in line with the current schema (only index definitions change, never data),
@@ -64,7 +66,15 @@ app.use(helmet());
 if (process.env.CLIENT_ORIGIN) {
   app.use(cors({ origin: process.env.CLIENT_ORIGIN.split(','), credentials: true }));
 }
-app.use(express.json({ limit: '100kb' }));
+app.use(
+  express.json({
+    limit: '100kb',
+    // The Hifz-us-Sehhat app signs the exact bytes it sends, so keep them for checking the signature.
+    verify: (req, res, buf) => {
+      if (req.originalUrl.startsWith('/api/integration/')) req.rawBody = buf.toString('utf8');
+    },
+  })
+);
 app.use(cookieParser());
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
@@ -81,6 +91,8 @@ app.use('/api/audit', requireAuth, requireRole(ROLES.SUPER_ADMIN), auditRoutes);
 app.use('/api/jc-work', requireAuth, requireRole(ROLES.SUPER_ADMIN), jcWorkRoutes);
 // Public activity dashboard: no login, only a secret link the Super Admin shares.
 app.use('/api/public/dashboard', dashboardRoutes);
+// Saifee Hifz-us-Sehhat app: no login, every request signed with a shared secret.
+app.use('/api/integration/hifz', hifzIntegrationRoutes);
 app.use('/api', (req, res) => res.status(404).json({ message: 'Not found' }));
 
 // In production, serve the built React app.
@@ -109,6 +121,8 @@ connectDB()
       console.log(`Server running on http://localhost:${port}`);
       // Stops Render's free plan from putting the server to sleep (does nothing elsewhere).
       startKeepAlive();
+      // Sends JCs' ticks to the Hifz-us-Sehhat app, retrying failures for 24 hours.
+      startHifzSender();
     }))
   )
   .catch((err) => {

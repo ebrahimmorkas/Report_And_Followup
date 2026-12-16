@@ -1,42 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, download, fmtDate, qs } from '../api';
+import { api, download, qs } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { useHifzAccess, useJamaats, useJamiats } from '../hooks';
 import { useLive } from '../live';
 import Alert from '../components/Alert';
 import Modal from '../components/Modal';
 import BulkUpload from '../components/BulkUpload';
-import { EditedByCell } from '../components/EditHistory';
+import { HistoryModal, fmtDateTime } from '../components/EditHistory';
 
-const emptyFilters = { jamiat: '', jamaat: '', caseRaised: '', uploadedOnUmoor: '', q: '' };
+const emptyFilters = { jamiat: '', jamaat: '', uploaded: '', disbursed: '', repaid: '', q: '' };
 
 const EXPORT_LAYOUTS = [
   { value: 'all', label: 'All Jamiats and Jamaats, separate sheets', hint: 'One sheet per Jamiat on the Hifz Us Sehhat list, every listed Jamaat (also those without a case).' },
   { value: 'filled-sheets', label: 'Only Jamaats with cases, separate sheets', hint: 'One sheet per Jamiat that has cases, listing only Jamaats that have a case.' },
   { value: 'filled-single', label: 'Only Jamaats with cases, single sheet', hint: 'All cases in one sheet with a Jamiat column, grouped Jamiat-wise.' },
+  // Cases not linked to a Jamaat always come in a "Not linked" sheet (or rows).
 ];
 const dash = <span className="text-slate-400">—</span>;
-const YesNo = ({ value }) =>
-  value ? <span className={`badge ${value === 'Yes' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'}`}>{value}</span> : dash;
-
-/** Yes / No radio buttons; nothing is required, so "Clear" unselects. */
-function YesNoRadio({ name, value, onChange }) {
-  return (
-    <div className="flex flex-wrap items-center gap-5 text-sm">
-      {['Yes', 'No'].map((opt) => (
-        <label key={opt} className="flex cursor-pointer items-center gap-2">
-          <input type="radio" name={name} value={opt} checked={value === opt} onChange={() => onChange(opt)} />
-          {opt}
-        </label>
-      ))}
-      {value && (
-        <button type="button" className="text-xs text-slate-500 hover:underline" onClick={() => onChange('')}>
-          Clear
-        </button>
-      )}
-    </div>
-  );
-}
 
 // ---------- Explanation ("What is Hifz Us Sehhat") ----------
 
@@ -101,106 +81,147 @@ function IntroEditor({ initial, onClose, onSaved }) {
   );
 }
 
-// ---------- Add / edit case ----------
+// ---------- Cases from the Hifz-us-Sehhat app ----------
 
-function CaseForm({ initial, jamiats, onSaved, onCancel }) {
-  const usable = jamiats.map((j) => ({ ...j, jamaats: j.jamaats.filter((m) => m.isActive && !m.removed) })).filter((j) => j.isActive && j.jamaats.length);
-  const [form, setForm] = useState({
-    jamiat: initial?.jamiat?._id || (usable.length === 1 ? usable[0]._id : ''),
-    jamaat: initial?.jamaat?._id || '',
-    caseRaised: initial?.caseRaised || '',
-    caseNumber: initial?.caseNumber || '',
-    uploadedOnUmoor: initial?.uploadedOnUmoor || '',
-    description: initial?.description || '',
-  });
+const CHECKS = [
+  ['uploaded', 'Uploaded'],
+  ['disbursed', 'Disbursed'],
+  ['repaid', 'Repaid'],
+];
+
+const daysSince = (from, to = new Date()) => Math.floor((new Date(to) - new Date(from)) / 86400000);
+
+/** How sending one tick to the app went. */
+function SyncStatus({ sync, isAdmin, onResend }) {
+  if (!sync) return null;
+  if (sync.status === 'sent') return <div className="text-[11px] text-emerald-600">Sent to app</div>;
+  if (sync.status === 'pending')
+    return (
+      <div className="text-[11px] text-amber-600" title={sync.lastError || ''}>
+        Waiting to send{sync.attempts > 0 ? ` (tried ${sync.attempts}×)` : ''}
+      </div>
+    );
+  return (
+    <div className="text-[11px] text-red-600" title={sync.lastError}>
+      Not sent: {sync.lastError}
+      {isAdmin && (
+        <button type="button" className="ml-1 text-indigo-600 hover:underline" onClick={onResend}>
+          Send again
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** One of the three checks: ticked (date, who, send status) or, for a JC, a Tick button. */
+function CheckCell({ c, check, label, isAdmin, targetDays, onTick, onResend }) {
+  const done = c.checks?.[check];
+  if (done)
+    return (
+      <td className="td text-xs">
+        <span className="badge bg-green-100 text-green-700">✓ {label}</span>
+        <div className="mt-1 text-slate-500">{fmtDateTime(done.at)}</div>
+        <div className="text-slate-500">{done.byName}</div>
+        {check === 'uploaded' && c.submittedAt && (
+          <div className={`text-[11px] ${daysSince(c.submittedAt, done.at) > targetDays ? 'text-red-600' : 'text-slate-500'}`}>
+            {daysSince(c.submittedAt, done.at)} day(s) after submission
+          </div>
+        )}
+        <SyncStatus sync={c.sync?.[check]} isAdmin={isAdmin} onResend={() => onResend(c.sync[check])} />
+      </td>
+    );
+  return (
+    <td className="td text-xs">
+      {isAdmin ? (
+        <span className="text-slate-400">Not yet</span>
+      ) : (
+        <button type="button" className="btn-secondary px-2 py-1 text-xs" onClick={() => onTick(c, check, label)}>
+          Tick {label}
+        </button>
+      )}
+    </td>
+  );
+}
+
+/** Remarks of one case, oldest first; JCs can add (never edit or delete). */
+function RemarksModal({ c, isAdmin, onClose, onAdded }) {
+  const [remarks, setRemarks] = useState(null);
+  const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value, ...(k === 'jamiat' ? { jamaat: '' } : {}) }));
-  const setValue = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
-  const jamaats = usable.find((j) => j._id === form.jamiat)?.jamaats || [];
-  const raised = form.caseRaised === 'Yes';
+  const load = useCallback(
+    () =>
+      api
+        .get(`/hifz/cases/${c._id}/remarks`)
+        .then((d) => setRemarks(d.remarks))
+        .catch((e) => setError(e.message)),
+    [c._id]
+  );
+  useEffect(() => {
+    load();
+  }, [load]);
+  useLive(['hifz'], load);
 
-  const submit = async (e) => {
+  const add = async (e) => {
     e.preventDefault();
-    if (!form.jamaat) return setError('Select a Jamaat');
+    if (!text.trim()) return setError('Write the remark');
+    if (!window.confirm('Add this remark? Remarks cannot be edited or deleted later, and they are sent to the Hifz-us-Sehhat app.')) return;
     setBusy(true);
     setError('');
-    const body = { ...form, ...(raised ? {} : { caseNumber: '', uploadedOnUmoor: '' }) };
     try {
-      if (initial) await api.put(`/hifz/cases/${initial._id}`, body);
-      else await api.post('/hifz/cases', body);
-      onSaved();
+      await api.post(`/hifz/cases/${c._id}/remarks`, { text });
+      setText('');
+      await load();
+      onAdded();
     } catch (err) {
       setError(err.message);
+    } finally {
       setBusy(false);
     }
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <Alert>{error}</Alert>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <label className="label">Jamiat *</label>
-          <select className="input" value={form.jamiat} onChange={set('jamiat')} disabled={usable.length === 1}>
-            <option value="">Select Jamiat</option>
-            {usable.map((j) => (
-              <option key={j._id} value={j._id}>{j.name}</option>
+    <Modal title={`Remarks: ${c.caseNumber}`} onClose={onClose} wide>
+      <div className="space-y-4">
+        <Alert>{error}</Alert>
+        {!remarks && !error && <p className="text-sm text-slate-400">Loading…</p>}
+        {remarks && remarks.length === 0 && <p className="text-sm text-slate-500">No remarks yet.</p>}
+        {remarks && remarks.length > 0 && (
+          <ol className="max-h-80 space-y-2 overflow-y-auto">
+            {remarks.map((r) => (
+              <li key={r._id} className="rounded-md border border-slate-200 p-3 text-sm">
+                <div className="mb-1 text-xs text-slate-500">
+                  <b className="text-slate-700">{r.writtenByName}</b> · {fmtDateTime(r.createdAt)}
+                </div>
+                <p className="whitespace-pre-wrap break-words">{r.text}</p>
+              </li>
             ))}
-          </select>
-        </div>
-        <div>
-          <label className="label">Jamaat *</label>
-          <select className="input" value={form.jamaat} onChange={set('jamaat')} disabled={!form.jamiat}>
-            <option value="">Select Jamaat</option>
-            {jamaats.map((m) => (
-              <option key={m._id} value={m._id}>{m.name}</option>
-            ))}
-          </select>
-        </div>
+          </ol>
+        )}
+        {!isAdmin && (
+          <form onSubmit={add} className="space-y-2 border-t border-slate-200 pt-4">
+            <label className="label">New remark</label>
+            <textarea className="input min-h-24" value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} />
+            <p className="text-xs text-slate-500">Remarks cannot be edited or deleted after saving. The Hifz-us-Sehhat office admins see them.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+              <button className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Add remark'}</button>
+            </div>
+          </form>
+        )}
       </div>
-
-      <div>
-        <label className="label">1. Case raised</label>
-        <YesNoRadio name="caseRaised" value={form.caseRaised} onChange={setValue('caseRaised')} />
-      </div>
-
-      {raised && (
-        <div className="grid gap-4 rounded-md border-l-2 border-indigo-200 pl-3 sm:grid-cols-2">
-          <div>
-            <label className="label">2. Case number</label>
-            <input className="input" value={form.caseNumber} onChange={set('caseNumber')} maxLength={100} />
-          </div>
-          <div>
-            <label className="label">3. Case uploaded on Umoor Iqtesadiyah</label>
-            <YesNoRadio name="uploadedOnUmoor" value={form.uploadedOnUmoor} onChange={setValue('uploadedOnUmoor')} />
-          </div>
-        </div>
-      )}
-
-      <div>
-        <label className="label">{raised ? '4.' : '2.'} Description</label>
-        <textarea className="input min-h-28" value={form.description} onChange={set('description')} maxLength={5000} />
-      </div>
-
-      <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
-        <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
-        <button className="btn-primary" disabled={busy}>{busy ? 'Saving…' : initial ? 'Update case' : 'Add case'}</button>
-      </div>
-    </form>
+    </Modal>
   );
 }
-
-// ---------- Cases table ----------
 
 function Cases({ isAdmin, jamiats }) {
   const [filters, setFilters] = useState(emptyFilters);
   const [page, setPage] = useState(1);
-  const [data, setData] = useState({ items: [], total: 0, pages: 1 });
+  const [data, setData] = useState({ items: [], total: 0, pages: 1, unlinked: 0, outboundConfigured: true, targetDays: 7 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [editing, setEditing] = useState(null); // null | 'new' | case
-  const [showDeleted, setShowDeleted] = useState(false);
+  const [remarksOf, setRemarksOf] = useState(null);
+  const [historyOf, setHistoryOf] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportLayout, setExportLayout] = useState('all');
@@ -233,14 +254,14 @@ function Cases({ isAdmin, jamiats }) {
       if (!silent) setLoading(true);
       setError('');
       try {
-        setData(await api.get(`/hifz/cases${qs({ ...filters, page, limit: 20, deleted: showDeleted ? 'true' : '' })}`));
+        setData(await api.get(`/hifz/cases${qs({ ...filters, page, limit: 20 })}`));
       } catch (err) {
         setError(err.message);
       } finally {
         setLoading(false);
       }
     },
-    [filters, page, showDeleted]
+    [filters, page]
   );
   useEffect(() => {
     load();
@@ -252,19 +273,20 @@ function Cases({ isAdmin, jamiats }) {
     setFilters((f) => ({ ...f, [key]: e.target.value, ...(key === 'jamiat' ? { jamaat: '' } : {}) }));
   };
 
-  const onDelete = async (c) => {
-    if (!window.confirm(`Delete this case for ${c.jamaat?.name}? The Super Admin can restore it.`)) return;
+  const onTick = async (c, check, label) => {
+    if (!window.confirm(`Tick ${label} for case ${c.caseNumber}?\n\nThis is final: it cannot be unticked, and it is sent to the Hifz-us-Sehhat app. A wrong tick can only be corrected by their super admin.`)) return;
     try {
-      await api.del(`/hifz/cases/${c._id}`);
-      load();
+      await api.post(`/hifz/cases/${c._id}/checks/${check}`);
+      load(true);
     } catch (err) {
       setError(err.message);
+      load(true);
     }
   };
-  const onRestore = async (c) => {
+  const onResend = async (sync) => {
     try {
-      await api.post(`/hifz/cases/${c._id}/restore`);
-      load();
+      await api.post(`/hifz/outbox/${sync._id}/resend`);
+      load(true);
     } catch (err) {
       setError(err.message);
     }
@@ -281,65 +303,55 @@ function Cases({ isAdmin, jamiats }) {
     }
   };
 
-  const hasActions = !isAdmin || showDeleted;
-  const colCount = 8 + (showDeleted ? 1 : 0) + (hasActions ? 1 : 0);
-
   return (
     <div>
+      {isAdmin && data.unlinked > 0 && (
+        <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          {data.unlinked} case{data.unlinked === 1 ? ' is' : 's are'} not linked to a Jamaat, because no Jamaat has their location code yet.
+          Set the code on the Jamaat in <b>Jamiat / Jamaat</b> (“Set code”); the cases then move there by themselves.{' '}
+          <button
+            className="text-indigo-600 hover:underline"
+            onClick={() => {
+              setPage(1);
+              setFilters({ ...emptyFilters, jamiat: 'none' });
+            }}
+          >
+            Show them
+          </button>
+        </div>
+      )}
+      {isAdmin && !data.outboundConfigured && (
+        <div className="mb-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+          Sending ticks to the Hifz-us-Sehhat app is not switched on yet. Ticks are kept and will be sent once it is.
+        </div>
+      )}
+
       <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
         {isAdmin && (
-          <label className="flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
-            <input
-              type="checkbox"
-              checked={showDeleted}
-              onChange={(e) => {
-                setShowDeleted(e.target.checked);
-                setPage(1);
-              }}
-            />
-            Show deleted cases
-          </label>
-        )}
-        {isAdmin && !showDeleted && (
           <button className="btn-secondary" onClick={() => setExportOpen(true)} disabled={exporting}>
             {exporting ? 'Exporting…' : 'Export to Excel'}
           </button>
         )}
-        {!isAdmin && (
-          <button className="btn-primary" onClick={() => setEditing('new')}>
-            + Add case
-          </button>
-        )}
       </div>
 
-      <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
-        <input
-          type="search"
-          className="input"
-          placeholder="Search case number…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+      <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-7">
+        <input type="search" className="input" placeholder="Search case number…" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select className="input" value={filters.jamiat} onChange={setFilter('jamiat')}>
           <option value="">All Jamiats</option>
+          {isAdmin && <option value="none">Not linked to a Jamaat</option>}
           {options(jamiats)}
         </select>
-        <select className="input" value={filters.jamaat} onChange={setFilter('jamaat')} disabled={!filters.jamiat}>
+        <select className="input" value={filters.jamaat} onChange={setFilter('jamaat')} disabled={!filters.jamiat || filters.jamiat === 'none'}>
           <option value="">All Jamaats</option>
           {options(jamaatOptions)}
         </select>
-        <select className="input" value={filters.caseRaised} onChange={setFilter('caseRaised')}>
-          <option value="">Case raised: any</option>
-          <option value="Yes">Case raised: Yes</option>
-          <option value="No">Case raised: No</option>
-          <option value="blank">Case raised: not answered</option>
-        </select>
-        <select className="input" value={filters.uploadedOnUmoor} onChange={setFilter('uploadedOnUmoor')}>
-          <option value="">Uploaded on Umoor Iqtesadiyah: any</option>
-          <option value="Yes">Uploaded: Yes</option>
-          <option value="No">Uploaded: No</option>
-          <option value="blank">Uploaded: not answered</option>
-        </select>
+        {CHECKS.map(([key, label]) => (
+            <select key={key} className="input" value={filters[key]} onChange={setFilter(key)}>
+              <option value="">{label}: any</option>
+              <option value="yes">{label}: ticked</option>
+              <option value="no">{label}: not ticked</option>
+            </select>
+          ))}
         <button
           className="btn-secondary"
           onClick={() => {
@@ -358,56 +370,58 @@ function Cases({ isAdmin, jamiats }) {
         <table className="min-w-full divide-y divide-slate-200">
           <thead className="bg-slate-50">
             <tr>
+              <th className="th">Case number</th>
               <th className="th">Jamiat</th>
               <th className="th">Jamaat</th>
-              <th className="th">Case raised</th>
-              <th className="th">Case number</th>
-              <th className="th">Uploaded on Umoor Iqtesadiyah</th>
-              <th className="th">Description</th>
-              <th className="th">Created by</th>
-              <th className="th">Edited by</th>
-              {showDeleted && <th className="th">Deleted by</th>}
-              {hasActions && <th className="th text-right">Actions</th>}
+              {CHECKS.map(([key, label]) => (
+                <th key={key} className="th">{label}</th>
+              ))}
+              <th className="th">Remarks</th>
+              <th className="th text-right">History</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {loading && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={colCount}>Loading…</td></tr>
+              <tr><td className="td py-8 text-center text-slate-400" colSpan={8}>Loading…</td></tr>
             )}
             {!loading && data.items.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={colCount}>No cases found</td></tr>
+              <tr><td className="td py-8 text-center text-slate-400" colSpan={8}>No cases found</td></tr>
             )}
             {!loading &&
               data.items.map((c) => (
-                <tr key={c._id} className="hover:bg-slate-50">
-                  <td className="td">{c.jamiat?.name}</td>
-                  <td className="td font-medium">{c.jamaat?.name}</td>
-                  <td className="td"><YesNo value={c.caseRaised} /></td>
-                  <td className="td">{c.caseNumber || dash}</td>
-                  <td className="td"><YesNo value={c.uploadedOnUmoor} /></td>
-                  <td className="td max-w-xs whitespace-pre-wrap break-words">{c.description || dash}</td>
-                  <td className="td text-xs text-slate-500">
-                    {c.createdBy?.name}
-                    <div>{fmtDate(c.createdAt)}</div>
+                <tr key={c._id} className="align-top hover:bg-slate-50">
+                  <td className="td">
+                    <div className="font-mono font-medium">{c.caseNumber}</div>
+                    <div className="text-xs text-slate-500">Submitted {fmtDateTime(c.submittedAt)}</div>
+                    {!c.checks?.uploaded && c.submittedAt && (
+                      <div className={`text-[11px] ${daysSince(c.submittedAt) > data.targetDays ? 'font-semibold text-red-600' : 'text-slate-500'}`}>
+                        {daysSince(c.submittedAt)} day(s) since submission
+                      </div>
+                    )}
                   </td>
-                  <EditedByCell item={c} historyUrl={`/hifz/cases/${c._id}/history`} />
-                  {showDeleted && (
-                    <td className="td text-xs text-slate-500">
-                      <span className="text-red-600">{c.deletedBy?.name}</span>
-                      <div>{fmtDate(c.deletedAt)}</div>
-                    </td>
-                  )}
-                  {isAdmin && showDeleted && (
-                    <td className="td whitespace-nowrap text-right">
-                      <button className="text-indigo-600 hover:underline" onClick={() => onRestore(c)}>Restore</button>
-                    </td>
-                  )}
-                  {!isAdmin && (
-                    <td className="td whitespace-nowrap text-right">
-                      <button className="mr-3 text-indigo-600 hover:underline" onClick={() => setEditing(c)}>Edit</button>
-                      <button className="text-red-600 hover:underline" onClick={() => onDelete(c)}>Delete</button>
-                    </td>
-                  )}
+                  <td className="td">{c.jamiat?.name || dash}</td>
+                  <td className="td">
+                    {c.jamaat ? (
+                      <span className="font-medium">{c.jamaat.name}</span>
+                    ) : (
+                      <span className="badge bg-amber-100 text-amber-700">Not linked</span>
+                    )}
+                    <div className="text-xs text-slate-500">
+                      <span className="font-mono">{c.locationCode}</span>
+                      {c.locationName ? ` · ${c.locationName}` : ''}
+                    </div>
+                  </td>
+                  {CHECKS.map(([key, label]) => (
+                    <CheckCell key={key} c={c} check={key} label={label} isAdmin={isAdmin} targetDays={data.targetDays} onTick={onTick} onResend={onResend} />
+                  ))}
+                  <td className="td whitespace-nowrap text-sm">
+                    <button className="text-indigo-600 hover:underline" onClick={() => setRemarksOf(c)}>
+                      {c.remarkCount ? `${c.remarkCount} remark${c.remarkCount === 1 ? '' : 's'}` : isAdmin ? 'None' : '+ Add remark'}
+                    </button>
+                  </td>
+                  <td className="td text-right text-sm">
+                    <button className="text-indigo-600 hover:underline" onClick={() => setHistoryOf(c)}>View</button>
+                  </td>
                 </tr>
               ))}
           </tbody>
@@ -443,19 +457,8 @@ function Cases({ isAdmin, jamiats }) {
           </div>
         </Modal>
       )}
-      {editing && (
-        <Modal title={editing === 'new' ? 'Add case' : 'Edit case'} onClose={() => setEditing(null)} wide>
-          <CaseForm
-            initial={editing === 'new' ? null : editing}
-            jamiats={jamiats}
-            onCancel={() => setEditing(null)}
-            onSaved={() => {
-              setEditing(null);
-              load();
-            }}
-          />
-        </Modal>
-      )}
+      {remarksOf && <RemarksModal c={remarksOf} isAdmin={isAdmin} onClose={() => setRemarksOf(null)} onAdded={() => load(true)} />}
+      {historyOf && <HistoryModal url={`/hifz/cases/${historyOf._id}/history`} title={`History: ${historyOf.caseNumber}`} onClose={() => setHistoryOf(null)} />}
     </div>
   );
 }

@@ -3,14 +3,16 @@ import ExcelJS from 'exceljs';
 import Jamiat from '../models/Jamiat.js';
 import Jamaat from '../models/Jamaat.js';
 import HifzJamaat from '../models/HifzJamaat.js';
-import HifzCase, { YES_NO } from '../models/HifzCase.js';
+import HifzCase, { CHECKS, CHECK_LABELS } from '../models/HifzCase.js';
+import HifzRemark from '../models/HifzRemark.js';
+import HifzOutbox from '../models/HifzOutbox.js';
 import Setting from '../models/Setting.js';
 import { ROLES } from '../models/User.js';
 import { requireRole } from '../middleware/auth.js';
 import { isValidId } from '../utils/http.js';
-import { formatDate } from '../utils/dates.js';
-import { attachEditedAt, audit, recordHistory } from '../utils/audit.js';
+import { audit, recordHistory } from '../utils/audit.js';
 import { buildWorkbook, rawExcel, readUpload, sendWorkbook } from '../utils/bulkExcel.js';
+import { flushOutbox, outboundConfigured, toIst, uploadTargetDays } from '../utils/hifzIntegration.js';
 
 /**
  * Hifz Us Sehhat.
@@ -29,14 +31,6 @@ const isAdmin = (req) => req.user.role === ROLES.SUPER_ADMIN;
 
 const INTRO_KEY = 'hifzIntro';
 const MAX_INTRO = 10000;
-
-const POPULATE = [
-  { path: 'jamiat', select: 'name' },
-  { path: 'jamaat', select: 'name' },
-  { path: 'createdBy', select: 'name mobile' },
-  { path: 'updatedBy', select: 'name mobile' },
-  { path: 'deletedBy', select: 'name mobile' },
-];
 
 // ---------- Access helpers ----------
 
@@ -112,7 +106,7 @@ router.get('/access', async (req, res) => {
   // Super Admin (case filters): also Jamaats removed from the list that still have cases, marked removed.
   if (isAdmin(req)) {
     const listed = new Set(rows.map((r) => String(r.jamaat)));
-    for (const id of await HifzCase.distinct('jamaat')) if (!listed.has(String(id))) rows.push({ jamaat: id, removed: true });
+    for (const id of await HifzCase.distinct('jamaat', { source: 'app', jamaat: { $ne: null } })) if (!listed.has(String(id))) rows.push({ jamaat: id, removed: true });
   }
   const jamiats = await groupRows(rows);
   res.json({ hasAccess: isAdmin(req) || jamiats.length > 0, jamiats });
@@ -256,82 +250,79 @@ router.post('/list/bulk', adminOnly, rawExcel, async (req, res) => {
   });
 });
 
-// ---------- Cases ----------
+// ---------- Cases (from the Hifz-us-Sehhat app) ----------
+//
+// Cases arrive from the app (routes/hifzIntegration.js) and belong to the Jamaat carrying their location
+// code. JCs with Hifz access to that Jamaat tick Uploaded / Disbursed / Repaid (final, sent to the app) and
+// add remarks (never edited or deleted; the app reads them). The older hand-typed test cases were deleted
+// on 2026-12-16 (backups in "Report and Followup backups"); only app cases are shown.
 
-const describe = (c) => `Hifz Us Sehhat case in ${c.jamaat?.name} (${c.jamiat?.name})`;
+const describe = (c) => `Hifz Us Sehhat case ${c.caseNumber}${c.jamaat?.name ? ` in ${c.jamaat.name} (${c.jamiat?.name})` : ''}`;
 
-const snapshot = (c) => ({
-  Jamiat: c.jamiat?.name || '',
-  Jamaat: c.jamaat?.name || '',
-  'Case raised': c.caseRaised || '',
-  'Case number': c.caseNumber || '',
-  'Uploaded on Umoor Iqtesadiyah': c.uploadedOnUmoor || '',
-  Description: c.description || '',
-});
+const NOT_LINKED = 'none';
 
-/** Filter from query params. A JC only sees live cases of Jamaats on their list. */
+/** Filter from query params. A JC only sees app cases of Jamaats on their list. */
 async function buildFilter(req) {
-  const { jamiat, jamaat, caseRaised, uploadedOnUmoor } = req.query;
-  for (const v of [jamiat, jamaat]) if (v && !isValidId(v)) return null;
-  const filter = { isDeleted: req.query.deleted === 'true' && isAdmin(req) };
+  const { jamiat, jamaat } = req.query;
+  if (jamiat && jamiat !== NOT_LINKED && !isValidId(jamiat)) return null;
+  if (jamaat && !isValidId(jamaat)) return null;
+  const filter = { source: 'app' };
   if (!isAdmin(req)) filter.jamaat = { $in: await allowedJamaatIds(req) };
-  if (jamiat) filter.jamiat = jamiat;
-  if (jamaat) {
+  if (jamiat === NOT_LINKED) {
+    if (!isAdmin(req)) return null;
+    filter.jamaat = null;
+  } else if (jamiat) filter.jamiat = jamiat;
+  if (jamaat && jamiat !== NOT_LINKED) {
     if (!isAdmin(req) && !filter.jamaat.$in.some((id) => String(id) === jamaat)) return null;
     filter.jamaat = jamaat;
   }
   // Search by case number (part of it, any case).
   const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
   if (q) filter.caseNumber = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
-  for (const [key, val] of [['caseRaised', caseRaised], ['uploadedOnUmoor', uploadedOnUmoor]]) {
-    if (!val) continue;
-    if (!['Yes', 'No', 'blank'].includes(val)) return null;
-    filter[key] = val === 'blank' ? '' : val;
+  for (const check of CHECKS) {
+    const v = req.query[check];
+    if (!v) continue;
+    if (!['yes', 'no'].includes(v)) return null;
+    filter[`checks.${check}`] = v === 'yes' ? { $exists: true, $ne: null } : null;
   }
   return filter;
 }
 
-const yesNoField = (v) => (YES_NO.includes(v ?? '') ? v ?? '' : null);
+const POPULATE_CASE = [
+  { path: 'jamiat', select: 'name' },
+  { path: 'jamaat', select: 'name code' },
+  { path: 'createdBy', select: 'name mobile' },
+  { path: 'updatedBy', select: 'name mobile' },
+];
 
-/** Validates the form; returns { doc } or { error, status }. */
-async function buildDoc(req) {
-  const body = req.body || {};
-  if (!isValidId(body.jamaat)) return { error: 'Select a Jamaat' };
-  if (!(await allowedJamaatIds(req)).some((id) => String(id) === body.jamaat))
-    return { status: 403, error: 'This Jamaat does not have Hifz Us Sehhat access' };
-  const jamaat = await Jamaat.findOne({ _id: body.jamaat, isActive: true }).lean();
-  if (!jamaat) return { error: 'Jamaat not found or inactive' };
-  if (!(await Jamiat.exists({ _id: jamaat.jamiat, isActive: true }))) return { error: 'This Jamiat is inactive' };
-
-  const caseRaised = yesNoField(body.caseRaised);
-  const uploadedOnUmoor = yesNoField(body.uploadedOnUmoor);
-  if (caseRaised === null) return { error: 'Case raised must be Yes or No' };
-  if (uploadedOnUmoor === null) return { error: 'Case uploaded on Umoor Iqtesadiyah must be Yes or No' };
-  const caseNumber = typeof body.caseNumber === 'string' ? body.caseNumber.trim() : '';
-  const description = typeof body.description === 'string' ? body.description.trim() : '';
-  if (caseNumber.length > 100) return { error: 'Case number is too long (max 100 characters)' };
-  if (description.length > 5000) return { error: 'Description is too long (max 5000 characters)' };
-
-  const raised = caseRaised === 'Yes';
-  return {
-    doc: {
-      jamiat: jamaat.jamiat,
-      jamaat: jamaat._id,
-      caseRaised,
-      // Only asked when the case was raised.
-      caseNumber: raised ? caseNumber : '',
-      uploadedOnUmoor: raised ? uploadedOnUmoor : '',
-      description,
-    },
-  };
+/** Adds remark counts and, per ticked check, how sending it to the app went. */
+async function attachSync(items) {
+  if (!items.length) return items;
+  const ids = items.map((c) => c._id);
+  const [counts, rows] = await Promise.all([
+    HifzRemark.aggregate([{ $match: { case: { $in: ids } } }, { $group: { _id: '$case', n: { $sum: 1 } } }]),
+    HifzOutbox.find({ case: { $in: ids } }).sort({ _id: 1 }).select('case check status lastError attempts nextAttemptAt applied sentAt').lean(),
+  ]);
+  const n = new Map(counts.map((c) => [String(c._id), c.n]));
+  const sync = new Map();
+  for (const r of rows) sync.set(`${r.case}|${r.check}`, r); // latest row wins
+  for (const c of items) {
+    c.remarkCount = n.get(String(c._id)) || 0;
+    c.sync = {};
+    for (const check of CHECKS) {
+      const r = sync.get(`${c._id}|${check}`);
+      if (r) c.sync[check] = { _id: r._id, status: r.status, lastError: r.lastError, attempts: r.attempts, nextAttemptAt: r.nextAttemptAt, applied: r.applied, sentAt: r.sentAt };
+    }
+  }
+  return items;
 }
 
-const loadPopulated = (id) => HifzCase.findById(id).populate(POPULATE).lean();
-
-/** Live case the JC may edit / delete (a Jamaat on their list). */
-async function findOwned(req) {
+/** App case the user may see (Super Admin: any; JC: Jamaats on their Hifz list). */
+async function findVisibleAppCase(req) {
   if (!isValidId(req.params.id)) return null;
-  return HifzCase.findOne({ _id: req.params.id, isDeleted: false, jamaat: { $in: await allowedJamaatIds(req) } });
+  const filter = { _id: req.params.id, source: 'app' };
+  if (!isAdmin(req)) filter.jamaat = { $in: await allowedJamaatIds(req) };
+  return HifzCase.findOne(filter);
 }
 
 router.get('/cases', async (req, res) => {
@@ -339,54 +330,148 @@ router.get('/cases', async (req, res) => {
   if (!filter) return res.status(400).json({ message: 'Invalid filters' });
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
   const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-  const sort = filter.isDeleted ? { deletedAt: -1 } : { createdAt: -1 };
+  const sort = { submittedAt: -1, _id: -1 };
   const [items, total] = await Promise.all([
-    HifzCase.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).populate(POPULATE).lean(),
+    HifzCase.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).populate(POPULATE_CASE).lean(),
     HifzCase.countDocuments(filter),
   ]);
-  await attachEditedAt('Hifz Case', items); // "Edited by" column: date of the last edit
-  res.json({ items, total, page, limit, pages: Math.max(Math.ceil(total / limit), 1) });
+  await attachSync(items);
+  const unlinked = isAdmin(req) ? await HifzCase.countDocuments({ source: 'app', jamaat: null }) : 0;
+  res.json({ items, total, page, limit, pages: Math.max(Math.ceil(total / limit), 1), unlinked, outboundConfigured: outboundConfigured(), targetDays: uploadTargetDays() });
 });
 
-// Edit history of one case (Super Admin: any case; JC: live cases of their Jamaats).
+// History of one case (received, ticks, remarks): Super Admin any case; JC cases of their Jamaats.
 router.get('/cases/:id/history', async (req, res) => {
   if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Case not found' });
   const filter = { _id: req.params.id };
-  if (!isAdmin(req)) Object.assign(filter, { isDeleted: false, jamaat: { $in: await allowedJamaatIds(req) } });
+  if (!isAdmin(req)) Object.assign(filter, { source: 'app', jamaat: { $in: await allowedJamaatIds(req) } });
   const exists = await HifzCase.exists(filter);
   if (!exists) return res.status(404).json({ message: 'Case not found' });
   res.json({ history: await recordHistory('Hifz Case', exists._id) });
 });
 
+// ----- Ticks -----
+
+router.post('/cases/:id/checks/:check', jcOnly, async (req, res) => {
+  const { check } = req.params;
+  if (!CHECKS.includes(check)) return res.status(400).json({ message: 'Unknown check' });
+  const found = await findVisibleAppCase(req);
+  if (!found) return res.status(404).json({ message: 'Case not found or you do not have access to it' });
+
+  // Ticks are final: only set when not set yet (atomic, so two JCs cannot both tick it).
+  const at = new Date();
+  const updated = await HifzCase.findOneAndUpdate(
+    { _id: found._id, [`checks.${check}`]: { $in: [null] } },
+    { $set: { [`checks.${check}`]: { at, by: req.user._id, byName: req.user.name }, updatedBy: req.user._id } },
+    { new: true }
+  )
+    .populate(POPULATE_CASE)
+    .lean();
+  if (!updated) return res.status(409).json({ message: `${CHECK_LABELS[check]} is already ticked on this case` });
+
+  await HifzOutbox.create({ case: updated._id, caseNo: updated.caseNumber, check, occurredAt: at, byName: req.user.name });
+  await audit(req, {
+    action: 'UPDATE',
+    entity: 'Hifz Case',
+    entityId: updated._id,
+    summary: `Ticked ${CHECK_LABELS[check]} on ${describe(updated)}`,
+    before: { [CHECK_LABELS[check]]: '' },
+    after: { [CHECK_LABELS[check]]: `Ticked ${toIst(at).slice(0, 16).replace('T', ' ')}` },
+  });
+  flushOutbox(); // send now, without waiting for the next round
+  res.json({ item: updated });
+});
+
+/** Super Admin: try again to send a tick the app did not accept (starts a new 24-hour retry window). */
+router.post('/outbox/:id/resend', adminOnly, async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Not found' });
+  const now = new Date();
+  const row = await HifzOutbox.findOneAndUpdate(
+    { _id: req.params.id, status: { $ne: 'sent' } },
+    { $set: { status: 'pending', nextAttemptAt: now, retryFrom: now, lastError: '' } },
+    { new: true }
+  ).lean();
+  if (!row) return res.status(404).json({ message: 'Nothing to send again' });
+  await audit(req, {
+    action: 'UPDATE',
+    entity: 'Hifz Us Sehhat',
+    summary: `Sent the ${CHECK_LABELS[row.check]} tick of case ${row.caseNo} to the app again`,
+  });
+  await flushOutbox();
+  res.json({ ok: true });
+});
+
+// ----- Remarks -----
+
+const MAX_REMARK = 2000;
+
+router.get('/cases/:id/remarks', async (req, res) => {
+  const found = await findVisibleAppCase(req);
+  if (!found) return res.status(404).json({ message: 'Case not found' });
+  const remarks = await HifzRemark.find({ case: found._id }).sort({ createdAt: 1, _id: 1 }).select('text writtenByName createdAt').lean();
+  res.json({ remarks });
+});
+
+router.post('/cases/:id/remarks', jcOnly, async (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  if (!text) return res.status(400).json({ message: 'Write the remark' });
+  if (text.length > MAX_REMARK) return res.status(400).json({ message: `The remark is too long (max ${MAX_REMARK} characters)` });
+  const found = await findVisibleAppCase(req);
+  if (!found) return res.status(404).json({ message: 'Case not found or you do not have access to it' });
+  const remark = await HifzRemark.create({ case: found._id, text, writtenBy: req.user._id, writtenByName: req.user.name });
+  const item = await HifzCase.findById(found._id).populate(POPULATE_CASE).lean();
+  await audit(req, {
+    action: 'UPDATE',
+    entity: 'Hifz Case',
+    entityId: found._id,
+    summary: `Added a remark on ${describe(item)}`,
+    before: { Remark: '' },
+    after: { Remark: text },
+  });
+  res.status(201).json({ remark: { _id: remark._id, text: remark.text, writtenByName: remark.writtenByName, createdAt: remark.createdAt } });
+});
+
+// ----- Export -----
 // Same layouts as the Report / Follow-up export, built on the Hifz Us Sehhat list:
 // layout=all (default): one sheet per Jamiat on the list, every listed Jamaat (blank row when it has no case);
 //   Jamaats removed from the list that still have cases are included too.
 // layout=filled-sheets: one sheet per Jamiat, only Jamiats / Jamaats that have cases.
 // layout=filled-single: one sheet, only cases, with a Jamiat column, sorted Jamiat -> Jamaat.
+// Cases not linked to a Jamaat (location code on no Jamaat) get their own "Not linked" sheet / rows.
 const sheetSafe = (name) => name.replace(/[\\/?*[\]:]/g, '-').slice(0, 31) || 'Sheet';
+const istDateTime = (d) => (d ? toIst(d).slice(0, 16).replace('T', ' ') : '');
 const CASE_COLUMNS = [
   { header: 'Jamaat', key: 'jamaat', width: 30 },
-  { header: 'Case raised', key: 'caseRaised', width: 13 },
-  { header: 'Case number', key: 'caseNumber', width: 18 },
-  { header: 'Case uploaded on Umoor Iqtesadiyah', key: 'uploadedOnUmoor', width: 20 },
-  { header: 'Description', key: 'description', width: 50 },
-  { header: 'Created by', key: 'createdBy', width: 22 },
-  { header: 'Created on', key: 'createdAt', width: 13 },
-  { header: 'Edited by', key: 'updatedBy', width: 22 },
-  { header: 'Edited on', key: 'editedAt', width: 13 },
+  { header: 'Case number', key: 'caseNumber', width: 22 },
+  { header: 'Location code', key: 'locationCode', width: 10 },
+  { header: 'Location (app)', key: 'locationName', width: 26 },
+  { header: 'Submitted on', key: 'submittedAt', width: 17 },
+  ...CHECKS.flatMap((c) => [
+    { header: `${CHECK_LABELS[c]} on`, key: `${c}At`, width: 17 },
+    { header: `${CHECK_LABELS[c]} by`, key: `${c}By`, width: 22 },
+  ]),
+  { header: 'Remarks', key: 'remarks', width: 70 },
 ];
 
 router.get('/cases/export', adminOnly, async (req, res) => {
   const layout = ['all', 'filled-sheets', 'filled-single'].includes(req.query.layout) ? req.query.layout : 'all';
   const filter = await buildFilter(req);
   if (!filter) return res.status(400).json({ message: 'Invalid filters' });
-  const items = await HifzCase.find(filter).sort({ createdAt: 1 }).populate(POPULATE).lean();
-  await attachEditedAt('Hifz Case', items);
-  const name = (v) => v?.name || '';
+  const items = await HifzCase.find(filter).sort({ submittedAt: 1, _id: 1 }).populate(POPULATE_CASE).lean();
+
+  const remarks = await HifzRemark.find({ case: { $in: items.map((c) => c._id) } }).sort({ createdAt: 1, _id: 1 }).lean();
+  const remarksOf = new Map();
+  for (const r of remarks) {
+    const k = String(r.case);
+    if (!remarksOf.has(k)) remarksOf.set(k, []);
+    remarksOf.get(k).push(`${istDateTime(r.createdAt)} ${r.writtenByName}: ${r.text}`);
+  }
 
   // Jamaats to show: those with cases, plus (layout=all) every Jamaat on the list, within the Jamiat / Jamaat filter.
-  const jamaatIds = new Set(items.map((c) => String(c.jamaat?._id)));
-  if (layout === 'all') {
+  const linked = items.filter((c) => c.jamaat);
+  const unlinked = items.filter((c) => !c.jamaat);
+  const jamaatIds = new Set(linked.map((c) => String(c.jamaat._id)));
+  if (layout === 'all' && req.query.jamiat !== NOT_LINKED) {
     const listFilter = { isActive: true };
     if (req.query.jamiat) listFilter.jamiat = req.query.jamiat;
     if (req.query.jamaat) listFilter.jamaat = req.query.jamaat;
@@ -395,22 +480,26 @@ router.get('/cases/export', adminOnly, async (req, res) => {
   const groups = await groupRows([...jamaatIds].map((id) => ({ jamaat: id })));
 
   const byJamaat = new Map();
-  for (const c of items) {
-    const k = String(c.jamaat?._id);
+  for (const c of linked) {
+    const k = String(c.jamaat._id);
     if (!byJamaat.has(k)) byJamaat.set(k, []);
     byJamaat.get(k).push(c);
   }
-  const caseRow = (c, jamaatName) => ({
-    jamaat: jamaatName,
-    caseRaised: c.caseRaised,
-    caseNumber: c.caseNumber,
-    uploadedOnUmoor: c.uploadedOnUmoor,
-    description: c.description,
-    createdBy: name(c.createdBy),
-    createdAt: formatDate(c.createdAt),
-    updatedBy: name(c.updatedBy),
-    editedAt: c.updatedBy ? formatDate(c.editedAt || c.updatedAt) : '',
-  });
+  const caseRow = (c, jamaatName) => {
+    const row = {
+      jamaat: jamaatName,
+      caseNumber: c.caseNumber,
+      locationCode: c.locationCode,
+      locationName: c.locationName,
+      submittedAt: istDateTime(c.submittedAt),
+      remarks: (remarksOf.get(String(c._id)) || []).join('\n'),
+    };
+    for (const k of CHECKS) {
+      row[`${k}At`] = istDateTime(c.checks?.[k]?.at);
+      row[`${k}By`] = c.checks?.[k]?.byName || '';
+    }
+    return row;
+  };
 
   const wb = new ExcelJS.Workbook();
   const usedNames = new Set();
@@ -425,24 +514,12 @@ router.get('/cases/export', adminOnly, async (req, res) => {
     rows.forEach((r) => ws.addRow(r));
     ws.eachRow((row) => (row.alignment = { vertical: 'top', wrapText: true }));
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(ws.rowCount, 1), column: columns.length } };
-    // Yes / No dropdowns (with room to add rows).
-    const lastRow = Math.max(ws.rowCount, 1) + 200;
-    for (const key of ['caseRaised', 'uploadedOnUmoor']) {
-      const col = String.fromCharCode(65 + columns.findIndex((c) => c.key === key));
-      ws.dataValidations.add(`${col}2:${col}${lastRow}`, {
-        type: 'list',
-        allowBlank: true,
-        formulae: ['"Yes,No"'],
-        showErrorMessage: true,
-        errorTitle: 'Yes / No',
-        error: 'Choose Yes or No',
-      });
-    }
   };
 
   if (layout === 'filled-single') {
     const rows = [];
     for (const j of groups) for (const m of j.jamaats) for (const c of byJamaat.get(String(m._id)) || []) rows.push({ jamiat: j.name, ...caseRow(c, m.name) });
+    for (const c of unlinked) rows.push({ jamiat: 'Not linked', ...caseRow(c, '') });
     addSheet('Hifz Us Sehhat', [{ header: 'Jamiat', key: 'jamiat', width: 24 }, ...CASE_COLUMNS], rows);
   } else {
     for (const j of groups) {
@@ -454,7 +531,8 @@ router.get('/cases/export', adminOnly, async (req, res) => {
       }
       addSheet(j.name, CASE_COLUMNS, rows);
     }
-    if (!groups.length) addSheet('Hifz Us Sehhat', CASE_COLUMNS, []);
+    if (unlinked.length) addSheet('Not linked', CASE_COLUMNS, unlinked.map((c) => caseRow(c, '')));
+    if (!groups.length && !unlinked.length) addSheet('Hifz Us Sehhat', CASE_COLUMNS, []);
   }
 
   const stamp = new Date().toISOString().slice(0, 10);
@@ -462,56 +540,6 @@ router.get('/cases/export', adminOnly, async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="Hifz_Us_Sehhat_${stamp}.xlsx"`);
   await wb.xlsx.write(res);
   res.end();
-});
-
-router.post('/cases', jcOnly, async (req, res) => {
-  const { doc, error, status } = await buildDoc(req);
-  if (error) return res.status(status || 400).json({ message: error });
-  const created = await HifzCase.create({ ...doc, createdBy: req.user._id });
-  const item = await loadPopulated(created._id);
-  await audit(req, { action: 'CREATE', entity: 'Hifz Case', entityId: item._id, summary: `Added ${describe(item)}`, after: snapshot(item) });
-  res.status(201).json({ item });
-});
-
-router.put('/cases/:id', jcOnly, async (req, res) => {
-  const existing = await findOwned(req);
-  if (!existing) return res.status(404).json({ message: 'Case not found or you are not allowed to edit it' });
-  const before = await loadPopulated(existing._id);
-  const { doc, error, status } = await buildDoc(req);
-  if (error) return res.status(status || 400).json({ message: error });
-  existing.set({ ...doc, updatedBy: req.user._id });
-  await existing.save();
-  const item = await loadPopulated(existing._id);
-  await audit(req, {
-    action: 'UPDATE',
-    entity: 'Hifz Case',
-    entityId: item._id,
-    summary: `Edited ${describe(item)}`,
-    before: snapshot(before),
-    after: snapshot(item),
-  });
-  res.json({ item });
-});
-
-router.delete('/cases/:id', jcOnly, async (req, res) => {
-  const existing = await findOwned(req);
-  if (!existing) return res.status(404).json({ message: 'Case not found or you are not allowed to delete it' });
-  const before = await loadPopulated(existing._id);
-  existing.set({ isDeleted: true, deletedAt: new Date(), deletedBy: req.user._id });
-  await existing.save();
-  await audit(req, { action: 'DELETE', entity: 'Hifz Case', entityId: existing._id, summary: `Deleted ${describe(before)}`, before: snapshot(before) });
-  res.json({ message: 'Deleted' });
-});
-
-router.post('/cases/:id/restore', adminOnly, async (req, res) => {
-  if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Case not found' });
-  const existing = await HifzCase.findOne({ _id: req.params.id, isDeleted: true });
-  if (!existing) return res.status(404).json({ message: 'Deleted case not found' });
-  existing.set({ isDeleted: false, deletedAt: null, deletedBy: null, updatedBy: req.user._id });
-  await existing.save();
-  const item = await loadPopulated(existing._id);
-  await audit(req, { action: 'RESTORE', entity: 'Hifz Case', entityId: item._id, summary: `Restored ${describe(item)}`, after: snapshot(item) });
-  res.json({ item });
 });
 
 export default router;
