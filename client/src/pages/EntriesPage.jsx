@@ -36,6 +36,7 @@ import { useActivities, useJamaats, useJamiats, usePortal } from '../hooks';
 import NotAvailable, { EmptyState } from '../components/NotAvailable';
 import Alert from '../components/Alert';
 import Modal from '../components/Modal';
+import { confirmDialog } from '../components/Confirm';
 import { SubAnswersView } from '../components/SubActivities';
 import EntryForm from './EntryForm';
 import { EXPORT_LAYOUTS, KINDS } from './entryKinds';
@@ -620,7 +621,7 @@ export default function EntriesPage({ kind }) {
   };
 
   const onDelete = async (item) => {
-    if (!window.confirm(`Delete this ${cfg.title.toLowerCase()} entry for ${item.jamaat?.name}? The Super Admin can restore it.`)) return;
+    if (!(await confirmDialog({ title: `Delete this ${cfg.title.toLowerCase()} entry?`, message: `${activityName(item)} for ${item.jamaat?.name}. The Super Admin can restore it.`, confirmText: 'Delete', tone: 'danger' }))) return;
     try {
       await api.del(`${cfg.endpoint}/${item._id}`);
       load();

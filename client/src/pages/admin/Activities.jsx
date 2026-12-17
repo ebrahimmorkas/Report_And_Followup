@@ -1,4 +1,6 @@
-import { FileDown, ListChecks, Plus, Upload } from 'lucide-react';
+import { BarChart3, CheckCircle2, ClipboardCheck, FileDown, FileText, Layers, ListChecks, MessageSquareText, Pencil, Plus, Upload } from 'lucide-react';
+import RichTable, { StatTiles, StatusChip, TitleCell } from '../../components/RichTable';
+import { CATEGORY_ICON } from '../Home';
 import PageHeader from '../../components/PageHeader';
 import { useEffect, useRef, useState } from 'react';
 import { api, download, fmtDate, toInputDate, todayInput } from '../../api';
@@ -655,14 +657,13 @@ function DashboardLink({ activity, onChanged }) {
   );
 }
 
-const Tick = ({ on }) => (on ? <span className="font-bold text-green-600">✓</span> : <span className="text-slate-300">—</span>);
-
 export default function Activities() {
   const [activities, setActivities] = useState([]);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [dashboardFor, setDashboardFor] = useState(null);
   const [category, setCategory] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const order = (a) => (CATEGORIES.includes(a.category) ? CATEGORIES.indexOf(a.category) : 99);
   const shown = activities
     .filter((a) => !category || a.category === category)
@@ -672,13 +673,133 @@ export default function Activities() {
     api
       .get('/activities')
       .then((d) => setActivities(d.activities))
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setLoaded(true));
 
   useEffect(() => {
     load();
   }, []);
 
   useLive(['activities'], () => load());
+
+  const columns = [
+    {
+      key: 'activity',
+      label: 'Activity',
+      primary: true,
+      render: (a) => (
+        <TitleCell
+          name={a.name}
+          title={a.name}
+          icon={CATEGORY_ICON[a.category] || ListChecks}
+          tone={CATEGORY_STYLE[a.category] || 'bg-slate-100 text-slate-500'}
+          subtitle={a.category ? a.category : <span className="text-amber-600">Category not set</span>}
+          dim={!a.isActive}
+        />
+      ),
+    },
+    {
+      key: 'shown',
+      label: 'Shown in',
+      render: (a) => (
+        <div className="flex flex-wrap justify-end gap-1 md:justify-start">
+          {a.showInReport && (
+            <span className="badge bg-teal-50 text-teal-700" title="Report date">
+              <FileText className="h-3 w-3" /> Report{a.reportDate ? ` · ${fmtDate(a.reportDate)}` : ''}
+            </span>
+          )}
+          {a.showInFollowUp && (
+            <span className="badge bg-sky-50 text-sky-700" title="Follow-up date">
+              <ClipboardCheck className="h-3 w-3" /> Follow-up{a.followUpDate ? ` · ${fmtDate(a.followUpDate)}` : ''}
+            </span>
+          )}
+          {!a.showInReport && !a.showInFollowUp && <span className="text-slate-300">—</span>}
+        </div>
+      ),
+    },
+    {
+      key: 'answers',
+      label: 'Answers',
+      render: (a) =>
+        a.answers?.length ? (
+          <div className="flex flex-wrap justify-end gap-1 md:justify-start">
+            {a.answers.slice(0, 3).map((x) => (
+              <span key={x.text} className="badge bg-slate-100 text-slate-700">{x.text}</span>
+            ))}
+            {a.answers.length > 3 && <span className="badge bg-slate-100 text-slate-500">+{a.answers.length - 3}</span>}
+          </div>
+        ) : (
+          <span className="text-slate-300">—</span>
+        ),
+    },
+    {
+      key: 'subs',
+      label: 'Sub activities',
+      render: (a) =>
+        a.subActivities?.length ? (
+          <span className="badge bg-indigo-50 text-indigo-700">
+            <Layers className="h-3 w-3" /> {a.subActivities.length}
+          </span>
+        ) : (
+          <span className="text-slate-300">—</span>
+        ),
+    },
+    { key: 'status', label: 'Status', render: (a) => <StatusChip active={a.isActive} /> },
+  ];
+
+  const details = (a) => {
+    if (!a.answers?.length && !a.subActivities?.length) return null;
+    return (
+      <div className="grid gap-5 lg:grid-cols-2">
+        <div>
+          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+            <MessageSquareText className="h-3.5 w-3.5" /> Answers ({a.answers?.length || 0})
+          </div>
+          {a.answers?.length ? (
+            <ul className="space-y-1.5">
+              {a.answers.map((x) => (
+                <li key={x.text} className="text-sm">
+                  <span className="font-semibold text-slate-800">{x.text}</span>
+                  {x.combinable && <span className="badge ml-1.5 bg-accent-50 text-accent-700">combinable</span>}
+                  {x.description && <div className="text-xs text-slate-500">{x.description}</div>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-400">None</p>
+          )}
+        </div>
+        <div>
+          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+            <Layers className="h-3.5 w-3.5" /> Sub activities ({a.subActivities?.length || 0})
+          </div>
+          {a.subActivities?.length ? (
+            <ul className="space-y-2">
+              {a.subActivities.map((sub) => (
+                <li key={sub._id || sub.name} className="text-sm">
+                  <span className="font-semibold text-slate-800">{sub.name}</span>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {sub.answers.length ? (
+                      sub.answers.map((x) => (
+                        <span key={x} className="badge bg-slate-100 text-slate-600">
+                          {x}
+                          {(sub.combinable || []).includes(x) ? ' · combinable' : ''}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-xs text-slate-400">No answers</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-400">None</p>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div>
@@ -687,12 +808,6 @@ export default function Activities() {
         title="Activities"
         subtitle="Each activity has a category (Tibb, Riyadah, Nazafat, Project) and appears in Report, Follow-up, or both"
       >
-          <select className="input w-full sm:w-44" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="">All categories</option>
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
           <button
             className="btn-secondary whitespace-nowrap"
             title="Blank Excel format with an example sheet"
@@ -704,80 +819,56 @@ export default function Activities() {
           <button className="btn-primary whitespace-nowrap" onClick={() => setEditing('new')}><Plus /> Add Activity</button>
       </PageHeader>
       <Alert>{error}</Alert>
-      <div className="card overflow-x-auto">
-        <table className="min-w-full divide-y divide-slate-200">
-          <thead className="bg-slate-50">
-            <tr>
-              <th className="th">Activity</th>
-              <th className="th">Category</th>
-              <th className="th text-center">Report</th>
-              <th className="th text-center">Follow-up</th>
-              <th className="th">Answers</th>
-              <th className="th">Sub activities</th>
-              <th className="th">Status</th>
-              <th className="th text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {shown.map((a) => (
-              <tr key={a._id} className="hover:bg-slate-50">
-                <td className="td font-medium">{a.name}</td>
-                <td className="td">
-                  {a.category ? (
-                    <span className={`badge ${CATEGORY_STYLE[a.category]}`}>{a.category}</span>
-                  ) : (
-                    <span className="text-xs text-amber-600">Not set</span>
-                  )}
-                </td>
-                <td className="td text-center">
-                  <Tick on={a.showInReport} />
-                  {a.showInReport && a.reportDate && <div className="mt-0.5 text-xs text-slate-500" title="Report date">{fmtDate(a.reportDate)}</div>}
-                </td>
-                <td className="td text-center">
-                  <Tick on={a.showInFollowUp} />
-                  {a.showInFollowUp && a.followUpDate && <div className="mt-0.5 text-xs text-slate-500" title="Follow-up date">{fmtDate(a.followUpDate)}</div>}
-                </td>
-                <td className="td text-sm">
-                  {a.answers?.length ? (
-                    <span title={a.answers.map((x) => `${x.text}${x.combinable ? ' (combinable)' : ''}${x.description ? `: ${x.description}` : ''}`).join('\n')}>
-                      {a.answers.map((x) => x.text).join(', ')}
-                    </span>
-                  ) : (
-                    <span className="text-slate-300">—</span>
-                  )}
-                </td>
-                <td className="td text-sm">
-                  {a.subActivities?.length ? (
-                    <span
-                      title={a.subActivities
-                        .map((s) => `${s.name}: ${s.answers.map((x) => ((s.combinable || []).includes(x) ? `${x} (combinable)` : x)).join(', ') || '(no answers)'}`)
-                        .join('\n')}
-                    >
-                      {a.subActivities.map((s) => s.name).join(', ')}
-                    </span>
-                  ) : (
-                    <span className="text-slate-300">—</span>
-                  )}
-                </td>
-                <td className="td">
-                  <span className={`badge ${a.isActive ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-500'}`}>
-                    {a.isActive ? 'Active' : 'Inactive'}
-                  </span>
-                </td>
-                <td className="td text-right">
-                  <button className="mr-1 link-action" onClick={() => setDashboardFor(a)}>
-                    Dashboard{a.dashboardToken && a.dashboardEnabled ? ' ●' : ''}
-                  </button>
-                  <button className="link-action" onClick={() => setEditing(a)}>Edit</button>
-                </td>
-              </tr>
-            ))}
-            {shown.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={8}>No activities</td></tr>
-            )}
-          </tbody>
-        </table>
+
+      <StatTiles
+        tiles={[
+          { icon: ListChecks, label: 'Total activities', value: loaded ? activities.length : undefined, tone: 'teal' },
+          { icon: CheckCircle2, label: 'Active', value: loaded ? activities.filter((a) => a.isActive).length : undefined, tone: 'violet' },
+          { icon: FileText, label: 'In Report', value: loaded ? activities.filter((a) => a.showInReport).length : undefined, tone: 'sky' },
+          { icon: ClipboardCheck, label: 'In Follow-up', value: loaded ? activities.filter((a) => a.showInFollowUp).length : undefined, tone: 'amber' },
+        ]}
+      />
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="chip-group max-w-full overflow-x-auto" role="group" aria-label="Category">
+          {['', ...CATEGORIES].map((c) => {
+            const Icon = CATEGORY_ICON[c];
+            return (
+              <button key={c || 'all'} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}>
+                {Icon && <Icon />} {c || 'All'}
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-sm text-slate-500">
+          {shown.length} activit{shown.length === 1 ? 'y' : 'ies'}
+        </span>
       </div>
+
+      <RichTable
+        rows={shown}
+        loading={!loaded}
+        columns={columns}
+        details={details}
+        empty={{ icon: ListChecks, title: 'No activities', text: 'Add an activity or upload them from Excel.' }}
+        actions={(a) => (
+          <>
+            <button
+              type="button"
+              className="icon-btn relative"
+              onClick={() => setDashboardFor(a)}
+              title={a.dashboardToken && a.dashboardEnabled ? 'Public dashboard (link is ON)' : 'Public dashboard'}
+              aria-label={`Dashboard link for ${a.name}`}
+            >
+              <BarChart3 />
+              {a.dashboardToken && a.dashboardEnabled && <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-surface" />}
+            </button>
+            <button type="button" className="icon-btn" onClick={() => setEditing(a)} title="Edit activity" aria-label={`Edit ${a.name}`}>
+              <Pencil />
+            </button>
+          </>
+        )}
+      />
       {dashboardFor && (
         <Modal title={`Dashboard link: ${dashboardFor.name}`} onClose={() => setDashboardFor(null)} wide>
           <DashboardLink activity={dashboardFor} onChanged={load} />

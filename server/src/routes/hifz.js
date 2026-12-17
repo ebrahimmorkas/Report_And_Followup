@@ -335,9 +335,15 @@ router.get('/cases', async (req, res) => {
     HifzCase.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).populate(POPULATE_CASE).lean(),
     HifzCase.countDocuments(filter),
   ]);
-  await attachSync(items);
-  const unlinked = isAdmin(req) ? await HifzCase.countDocuments({ source: 'app', jamaat: null }) : 0;
-  res.json({ items, total, page, limit, pages: Math.max(Math.ceil(total / limit), 1), unlinked, outboundConfigured: outboundConfigured(), targetDays: uploadTargetDays() });
+  // Summary tiles: of the filtered cases, how many have each check ticked.
+  const done = { $exists: true, $ne: null };
+  const [, unlinked, ...ticked] = await Promise.all([
+    attachSync(items),
+    isAdmin(req) ? HifzCase.countDocuments({ source: 'app', jamaat: null }) : 0,
+    ...CHECKS.map((check) => HifzCase.countDocuments({ $and: [filter, { [`checks.${check}`]: done }] })),
+  ]);
+  const counts = Object.fromEntries(CHECKS.map((check, i) => [check, ticked[i]]));
+  res.json({ items, total, counts, page, limit, pages: Math.max(Math.ceil(total / limit), 1), unlinked, outboundConfigured: outboundConfigured(), targetDays: uploadTargetDays() });
 });
 
 // History of one case (received, ticks, remarks): Super Admin any case; JC cases of their Jamaats.

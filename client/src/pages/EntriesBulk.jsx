@@ -1,7 +1,8 @@
 import { ArrowLeft, CalendarClock, FileText, Save, Undo2 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { confirmDialog } from '../components/Confirm';
 import { api, qs, toInputDate, todayInput } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { useActivities, useJamiats, usePortal } from '../hooks';
@@ -188,6 +189,7 @@ function ExtrasInput({ value, onChange, disabled, withDate }) {
 export default function EntriesBulk({ kind }) {
   const cfg = BULK[kind];
   const { user } = useAuth();
+  const navigate = useNavigate();
   const portal = usePortal();
   const usable = useMemo(() => {
     const ids = new Set([...jamiatIdsFor(user, cfg.module, 'create'), ...jamiatIdsFor(user, cfg.module, 'update')]);
@@ -265,9 +267,10 @@ export default function EntriesBulk({ kind }) {
     }
   }, [cfg]);
 
-  const confirmDiscard = () => !dirty || window.confirm('You have unsaved changes in the table. Discard them?');
-  const pick = (nextJamiat, nextActivity) => {
-    if (!confirmDiscard()) return;
+  const confirmDiscard = async () =>
+    !dirty || confirmDialog({ title: 'Discard unsaved changes?', message: 'You have unsaved changes in the table. They will be lost.', confirmText: 'Discard', tone: 'danger' });
+  const pick = async (nextJamiat, nextActivity) => {
+    if (!(await confirmDiscard())) return;
     setJamiat(nextJamiat);
     setActivity(nextActivity);
     setErrors({});
@@ -339,8 +342,10 @@ export default function EntriesBulk({ kind }) {
         <Link
           to={cfg.path}
           className="btn-secondary"
-          onClick={(e) => {
-            if (!confirmDiscard()) e.preventDefault();
+          onClick={async (e) => {
+            if (!dirty) return;
+            e.preventDefault();
+            if (await confirmDiscard()) navigate(cfg.path);
           }}
         >
           <ArrowLeft /> Back to {cfg.title}
@@ -497,8 +502,8 @@ export default function EntriesBulk({ kind }) {
                 type="button"
                 className="btn-secondary"
                 disabled={!dirty || saving}
-                onClick={() => {
-                  if (!window.confirm('Discard all unsaved changes?')) return;
+                onClick={async () => {
+                  if (!(await confirmDialog({ title: 'Discard all unsaved changes?', message: 'Every changed row goes back to its saved value.', confirmText: 'Discard', tone: 'danger' }))) return;
                   setDrafts(original);
                   setErrors({});
                 }}

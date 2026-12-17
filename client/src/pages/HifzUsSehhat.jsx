@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight, FileSpreadsheet, HeartPulse, Info, Pencil, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { Banknote, Check, CheckCircle2, ChevronLeft, ChevronRight, CloudUpload, FileSpreadsheet, HeartPulse, History, Info, MapPin, MessageSquareText, Pencil, ShieldAlert, TriangleAlert, Undo2 } from 'lucide-react';
+import RichTable, { StatTiles, TitleCell } from '../components/RichTable';
 import PageHeader from '../components/PageHeader';
 import { EmptyState } from '../components/NotAvailable';
 import { useCallback, useEffect, useState } from 'react';
@@ -8,6 +9,7 @@ import { useHifzAccess, useJamaats, useJamiats } from '../hooks';
 import { useLive } from '../live';
 import Alert from '../components/Alert';
 import Modal from '../components/Modal';
+import { confirmDialog } from '../components/Confirm';
 import BulkUpload from '../components/BulkUpload';
 import { HistoryModal, fmtDateTime } from '../components/EditHistory';
 
@@ -19,7 +21,6 @@ const EXPORT_LAYOUTS = [
   { value: 'filled-single', label: 'Only Jamaats with cases, single sheet', hint: 'All cases in one sheet with a Jamiat column, grouped Jamiat-wise.' },
   // Cases not linked to a Jamaat always come in a "Not linked" sheet (or rows).
 ];
-const dash = <span className="text-slate-400">—</span>;
 
 // ---------- Explanation ("What is Hifz Us Sehhat") ----------
 
@@ -118,33 +119,73 @@ function SyncStatus({ sync, isAdmin, onResend }) {
   );
 }
 
-/** One of the three checks: ticked (date, who, send status) or, for a JC, a Tick button. */
-function CheckCell({ c, check, label, isAdmin, targetDays, onTick, onResend }) {
+const CHECK_ICON = { uploaded: CloudUpload, disbursed: Banknote, repaid: Undo2 };
+
+/** Full details of one check: ticked (date, who, days, send status) or not yet. */
+function CheckInfo({ c, check, label, isAdmin, targetDays, onTick, onResend }) {
   const done = c.checks?.[check];
-  if (done)
-    return (
-      <td className="td text-xs">
-        <span className="badge bg-green-100 text-green-700">✓ {label}</span>
-        <div className="mt-1 text-slate-500">{fmtDateTime(done.at)}</div>
-        <div className="text-slate-500">{done.byName}</div>
-        {check === 'uploaded' && c.submittedAt && (
-          <div className={`text-[11px] ${daysSince(c.submittedAt, done.at) > targetDays ? 'text-red-600' : 'text-slate-500'}`}>
-            {daysSince(c.submittedAt, done.at)} day(s) after submission
-          </div>
-        )}
-        <SyncStatus sync={c.sync?.[check]} isAdmin={isAdmin} onResend={() => onResend(c.sync[check])} />
-      </td>
-    );
+  const Icon = CHECK_ICON[check];
   return (
-    <td className="td text-xs">
-      {isAdmin ? (
+    <div className={`rounded-xl border p-3 text-xs ${done ? 'border-emerald-200 bg-emerald-50/60 dark:border-emerald-400/20 dark:bg-emerald-400/5' : 'border-slate-200 bg-surface'}`}>
+      <div className="mb-1.5 flex items-center gap-1.5 text-sm font-bold text-slate-800">
+        <Icon className={`h-4 w-4 ${done ? 'text-emerald-600' : 'text-slate-400'}`} /> {label}
+      </div>
+      {done ? (
+        <>
+          <div className="text-slate-600">{fmtDateTime(done.at)}</div>
+          <div className="text-slate-500">by {done.byName}</div>
+          {check === 'uploaded' && c.submittedAt && (
+            <div className={`text-[11px] ${daysSince(c.submittedAt, done.at) > targetDays ? 'text-red-600' : 'text-slate-500'}`}>
+              {daysSince(c.submittedAt, done.at)} day(s) after submission
+            </div>
+          )}
+          <SyncStatus sync={c.sync?.[check]} isAdmin={isAdmin} onResend={() => onResend(c.sync[check])} />
+        </>
+      ) : isAdmin ? (
         <span className="text-slate-400">Not yet</span>
       ) : (
-        <button type="button" className="btn-secondary px-2 py-1 text-xs" onClick={() => onTick(c, check, label)}>
-          Tick {label}
+        <button type="button" className="btn-secondary px-2.5 py-1 text-xs" onClick={() => onTick(c, check, label)}>
+          <Check /> Tick {label}
         </button>
       )}
-    </td>
+    </div>
+  );
+}
+
+/** Compact cell: green chip with the date when ticked; JC: Tick button; Super Admin: "Not yet". */
+function CheckChip({ c, check, label, isAdmin, onTick }) {
+  const done = c.checks?.[check];
+  const sync = c.sync?.[check];
+  if (done)
+    return (
+      <span className="inline-flex flex-col items-end gap-0.5 md:items-start" title={`${label} by ${done.byName}, ${fmtDateTime(done.at)}`}>
+        <span className="badge bg-emerald-50 text-emerald-700">
+          <CheckCircle2 className="h-3 w-3" /> {fmtDateTime(done.at).split(',')[0]}
+        </span>
+        {sync && sync.status !== 'sent' && (
+          <span className={`text-[10px] font-semibold ${sync.status === 'pending' ? 'text-amber-600' : 'text-red-600'}`}>
+            {sync.status === 'pending' ? 'Waiting to send' : 'Not sent'}
+          </span>
+        )}
+      </span>
+    );
+  if (isAdmin) return <span className="badge bg-slate-100 text-slate-400">Not yet</span>;
+  return (
+    <button type="button" className="btn-secondary px-2.5 py-1 text-xs" onClick={() => onTick(c, check, label)}>
+      <Check /> Tick
+    </button>
+  );
+}
+
+/** Three dots showing how far the case has got. */
+function Progress({ c }) {
+  const n = CHECKS.filter(([key]) => c.checks?.[key]).length;
+  return (
+    <div className="flex items-center gap-1" title={`${n} of 3 done`}>
+      {CHECKS.map(([key]) => (
+        <span key={key} className={`h-1.5 w-5 rounded-full ${c.checks?.[key] ? 'bg-emerald-500' : 'bg-slate-200 dark:bg-white/10'}`} />
+      ))}
+    </div>
   );
 }
 
@@ -170,7 +211,7 @@ function RemarksModal({ c, isAdmin, onClose, onAdded }) {
   const add = async (e) => {
     e.preventDefault();
     if (!text.trim()) return setError('Write the remark');
-    if (!window.confirm('Add this remark? Remarks cannot be edited or deleted later, and they are sent to the Hifz-us-Sehhat app.')) return;
+    if (!(await confirmDialog({ title: 'Add this remark?', message: 'Remarks cannot be edited or deleted later, and they are sent to the Hifz-us-Sehhat app.', confirmText: 'Add remark', tone: 'warning' }))) return;
     setBusy(true);
     setError('');
     try {
@@ -279,7 +320,7 @@ function Cases({ isAdmin, jamiats }) {
   };
 
   const onTick = async (c, check, label) => {
-    if (!window.confirm(`Tick ${label} for case ${c.caseNumber}?\n\nThis is final: it cannot be unticked, and it is sent to the Hifz-us-Sehhat app. A wrong tick can only be corrected by their super admin.`)) return;
+    if (!(await confirmDialog({ title: `Tick ${label} for case ${c.caseNumber}?`, message: 'This is final: it cannot be unticked, and it is sent to the Hifz-us-Sehhat app. A wrong tick can only be corrected by their super admin.', confirmText: `Tick ${label}`, tone: 'warning' }))) return;
     try {
       await api.post(`/hifz/cases/${c._id}/checks/${check}`);
       load(true);
@@ -335,6 +376,15 @@ function Cases({ isAdmin, jamiats }) {
         </div>
       )}
 
+      <StatTiles
+        tiles={[
+          { icon: HeartPulse, label: 'Cases', value: loading && !data.items.length ? undefined : data.total, tone: 'teal' },
+          { icon: CloudUpload, label: 'Uploaded', value: data.counts?.uploaded, tone: 'sky' },
+          { icon: Banknote, label: 'Disbursed', value: data.counts?.disbursed, tone: 'amber' },
+          { icon: Undo2, label: 'Repaid', value: data.counts?.repaid, tone: 'violet' },
+        ]}
+      />
+
       <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
         {isAdmin && (
           <button className="btn-secondary" onClick={() => setExportOpen(true)} disabled={exporting}>
@@ -375,67 +425,98 @@ function Cases({ isAdmin, jamiats }) {
 
       <Alert>{error}</Alert>
 
-      <div className="card overflow-x-auto">
-        <table className="min-w-full divide-y divide-slate-200">
-          <thead className="bg-slate-50">
-            <tr>
-              <th className="th">Case number</th>
-              <th className="th">Jamiat</th>
-              <th className="th">Jamaat</th>
+      <RichTable
+        rows={data.items}
+        loading={loading}
+        empty={{ icon: HeartPulse, title: 'No cases found', text: 'Try another filter, or wait for new cases from the Hifz-us-Sehhat app.' }}
+        columns={[
+          {
+            key: 'case',
+            label: 'Case',
+            primary: true,
+            render: (c) => {
+              const late = !c.checks?.uploaded && c.submittedAt && daysSince(c.submittedAt) > data.targetDays;
+              return (
+                <div className="flex items-center gap-3">
+                  <TitleCell
+                    icon={HeartPulse}
+                    tone={late ? 'bg-rose-100 text-rose-600' : 'bg-teal-100 text-teal-700'}
+                    title={<span className="font-mono">{c.caseNumber}</span>}
+                    subtitle={
+                      <>
+                        Submitted {c.submittedAt ? fmtDateTime(c.submittedAt).split(',')[0] : '—'}
+                        {!c.checks?.uploaded && c.submittedAt && (
+                          <span className={`ml-1.5 font-semibold ${late ? 'text-red-600' : 'text-slate-500'}`}>· {daysSince(c.submittedAt)}d waiting</span>
+                        )}
+                      </>
+                    }
+                  />
+                  <span className="ml-auto md:hidden">
+                    <Progress c={c} />
+                  </span>
+                </div>
+              );
+            },
+          },
+          {
+            key: 'jamaat',
+            label: 'Jamaat',
+            render: (c) => (
+              <div>
+                {c.jamaat ? <div className="font-semibold text-slate-800">{c.jamaat.name}</div> : <span className="badge bg-amber-50 text-amber-700">Not linked</span>}
+                <div className="flex items-center justify-end gap-1 text-xs text-slate-500 md:justify-start">
+                  <MapPin className="h-3 w-3" /> {c.jamiat?.name || <span className="font-mono">{c.locationCode}</span>}
+                </div>
+              </div>
+            ),
+          },
+          ...CHECKS.map(([key, label]) => ({
+            key,
+            label,
+            render: (c) => <CheckChip c={c} check={key} label={label} isAdmin={isAdmin} onTick={onTick} />,
+          })),
+          {
+            key: 'remarks',
+            label: 'Remarks',
+            card: false,
+            render: (c) => (
+              <button type="button" className="badge cursor-pointer bg-sky-50 text-sky-700 hover:bg-sky-100" onClick={() => setRemarksOf(c)}>
+                <MessageSquareText className="h-3 w-3" />
+                {c.remarkCount ? c.remarkCount : isAdmin ? 0 : 'Add'}
+              </button>
+            ),
+          },
+        ]}
+        details={(c) => (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-3">
               {CHECKS.map(([key, label]) => (
-                <th key={key} className="th">{label}</th>
+                <CheckInfo key={key} c={c} check={key} label={label} isAdmin={isAdmin} targetDays={data.targetDays} onTick={onTick} onResend={onResend} />
               ))}
-              <th className="th">Remarks</th>
-              <th className="th text-right">History</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {loading && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={8}>Loading…</td></tr>
-            )}
-            {!loading && data.items.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={8}>No cases found</td></tr>
-            )}
-            {!loading &&
-              data.items.map((c) => (
-                <tr key={c._id} className="align-top hover:bg-slate-50">
-                  <td className="td">
-                    <div className="font-mono font-medium">{c.caseNumber}</div>
-                    <div className="text-xs text-slate-500">Submitted {fmtDateTime(c.submittedAt)}</div>
-                    {!c.checks?.uploaded && c.submittedAt && (
-                      <div className={`text-[11px] ${daysSince(c.submittedAt) > data.targetDays ? 'font-semibold text-red-600' : 'text-slate-500'}`}>
-                        {daysSince(c.submittedAt)} day(s) since submission
-                      </div>
-                    )}
-                  </td>
-                  <td className="td">{c.jamiat?.name || dash}</td>
-                  <td className="td">
-                    {c.jamaat ? (
-                      <span className="font-medium">{c.jamaat.name}</span>
-                    ) : (
-                      <span className="badge bg-amber-100 text-amber-700">Not linked</span>
-                    )}
-                    <div className="text-xs text-slate-500">
-                      <span className="font-mono">{c.locationCode}</span>
-                      {c.locationName ? ` · ${c.locationName}` : ''}
-                    </div>
-                  </td>
-                  {CHECKS.map(([key, label]) => (
-                    <CheckCell key={key} c={c} check={key} label={label} isAdmin={isAdmin} targetDays={data.targetDays} onTick={onTick} onResend={onResend} />
-                  ))}
-                  <td className="td whitespace-nowrap text-sm">
-                    <button className="link-action" onClick={() => setRemarksOf(c)}>
-                      {c.remarkCount ? `${c.remarkCount} remark${c.remarkCount === 1 ? '' : 's'}` : isAdmin ? 'None' : '+ Add remark'}
-                    </button>
-                  </td>
-                  <td className="td text-right text-sm">
-                    <button className="link-action" onClick={() => setHistoryOf(c)}>View</button>
-                  </td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-500">
+              <span>
+                Location: <span className="font-mono text-slate-700">{c.locationCode}</span>
+                {c.locationName ? ` · ${c.locationName}` : ''}
+              </span>
+              {c.submittedAt && <span>Submitted {fmtDateTime(c.submittedAt)}</span>}
+            </div>
+          </div>
+        )}
+        actions={(c) => (
+          <>
+            <button type="button" className="icon-btn relative" onClick={() => setRemarksOf(c)} title="Remarks" aria-label={`Remarks of ${c.caseNumber}`}>
+              <MessageSquareText />
+              {c.remarkCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-500 px-1 text-[9px] font-bold text-white">{c.remarkCount}</span>
+              )}
+            </button>
+            <button type="button" className="icon-btn" onClick={() => setHistoryOf(c)} title="History" aria-label={`History of ${c.caseNumber}`}>
+              <History />
+            </button>
+          </>
+        )}
+      />
 
       <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
         <span>{data.total} case{data.total === 1 ? '' : 's'}</span>
@@ -567,7 +648,16 @@ function AccessList() {
   const [modal, setModal] = useState(null); // 'upload' | { manage: jamiatId }
   const [search, setSearch] = useState('');
 
-  const load = useCallback(() => api.get('/hifz/list').then(setList).catch((e) => setError(e.message)), []);
+  const [loaded, setLoaded] = useState(false);
+  const load = useCallback(
+    () =>
+      api
+        .get('/hifz/list')
+        .then(setList)
+        .catch((e) => setError(e.message))
+        .finally(() => setLoaded(true)),
+    []
+  );
   useEffect(() => {
     load();
   }, [load]);
@@ -598,34 +688,46 @@ function AccessList() {
       </div>
       <Alert>{error}</Alert>
 
-      <div className="card overflow-x-auto">
-        <table className="min-w-full divide-y divide-slate-200">
-          <thead className="bg-slate-50">
-            <tr>
-              <th className="th">Jamiat</th>
-              <th className="th">Jamaats with access</th>
-              <th className="th text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {shown.map((j) => (
-              <tr key={j._id} className="align-top hover:bg-slate-50">
-                <td className="td whitespace-nowrap font-medium">
-                  {j.name}
-                  <div className="text-xs font-normal text-slate-500">{j.jamaats.length} Jamaat{j.jamaats.length === 1 ? '' : 's'}</div>
-                </td>
-                <td className="td">{j.jamaats.map((m) => m.name).join(', ')}</td>
-                <td className="td whitespace-nowrap text-right">
-                  <button className="link-action" onClick={() => setModal({ manage: j._id })}>Edit</button>
-                </td>
-              </tr>
-            ))}
-            {shown.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={3}>No Jamaats have access yet. Upload the Excel or click “Give access”.</td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <RichTable
+        rows={shown}
+        loading={!loaded}
+        empty={{ icon: MapPin, title: 'No Jamaats have access yet', text: 'Upload the Excel or click “Give access”.' }}
+        columns={[
+          {
+            key: 'jamiat',
+            label: 'Jamiat',
+            primary: true,
+            render: (j) => <TitleCell name={j.name} title={j.name} subtitle={`${j.jamaats.length} Jamaat${j.jamaats.length === 1 ? '' : 's'}`} />,
+          },
+          {
+            key: 'jamaats',
+            label: 'Jamaats with access',
+            card: false,
+            render: (j) => (
+              <div className="flex flex-wrap gap-1">
+                {j.jamaats.slice(0, 6).map((m) => (
+                  <span key={m._id} className="badge bg-teal-50 text-teal-700">{m.name}</span>
+                ))}
+                {j.jamaats.length > 6 && <span className="badge bg-slate-100 text-slate-500">+{j.jamaats.length - 6} more</span>}
+              </div>
+            ),
+          },
+        ]}
+        details={(j) =>
+          j.jamaats.length > 6 || window.matchMedia('(max-width: 767px)').matches ? (
+            <div className="flex flex-wrap gap-1.5">
+              {j.jamaats.map((m) => (
+                <span key={m._id} className="badge bg-teal-50 text-teal-700">{m.name}</span>
+              ))}
+            </div>
+          ) : null
+        }
+        actions={(j) => (
+          <button type="button" className="icon-btn" onClick={() => setModal({ manage: j._id })} title="Edit" aria-label={`Edit ${j.name}`}>
+            <Pencil />
+          </button>
+        )}
+      />
 
       {modal === 'upload' && (
         <Modal title="Upload Hifz Us Sehhat list (Excel)" onClose={() => setModal(null)} wide>

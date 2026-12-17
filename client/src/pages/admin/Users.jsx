@@ -1,4 +1,5 @@
-import { FileDown, Plus, Search, Upload, Users as UsersIcon } from 'lucide-react';
+import { FileDown, HeartPulse, KeyRound, MapPin, Pencil, Phone, Plus, Search, ShieldCheck, ShieldOff, Upload, UserCheck, UserRound, Users as UsersIcon } from 'lucide-react';
+import RichTable, { StatTiles, StatusChip, TitleCell } from '../../components/RichTable';
 import PageHeader from '../../components/PageHeader';
 import { useEffect, useMemo, useState } from 'react';
 import { api, download } from '../../api';
@@ -11,8 +12,6 @@ import BulkUpload from '../../components/BulkUpload';
 import { useLive } from '../../live';
 import HifzAccessEditor, { hifzFromUser, hifzToApi } from '../../components/HifzAccessEditor';
 import LimitedAccessEditor, { grantFromApi, grantProblem, grantSummary, grantToApi, newGrant } from '../../components/LimitedAccessEditor';
-
-const ROLE_LABEL = { SUPER_ADMIN: 'Super Admin', JC: 'JC' };
 
 /**
  * Step shown when picked Jamiats are already held by other JCs. Per Jamiat the Super Admin chooses:
@@ -484,12 +483,17 @@ export default function Users() {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const { user: me } = useAuth();
+  const activities = useActivities('');
 
   const load = () =>
     api
       .get('/users')
       .then((d) => setUsers(d.users))
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setLoaded(true));
 
   useEffect(() => {
     load();
@@ -507,6 +511,145 @@ export default function Users() {
         (u.limitedAccess || []).some((g) => g.jamiat?.name.toLowerCase().includes(q))
     );
   }, [users, search]);
+
+  const jcs = users.filter((u) => u.role === 'JC');
+  const hasAnyAccess = (u) => u.jamiats.length || u.limitedAccess?.length || u.hifzJamiats?.length || u.hifzJamaats?.length;
+  const shown = filtered.filter((u) =>
+    roleFilter === 'JC' ? u.role === 'JC' : roleFilter === 'SUPER_ADMIN' ? u.role === 'SUPER_ADMIN' : roleFilter === 'inactive' ? !u.isActive : true
+  );
+
+  const columns = [
+    {
+      key: 'user',
+      label: 'User',
+      primary: true,
+      render: (u) => (
+        <TitleCell
+          name={u.name}
+          title={
+            <>
+              {u.name}
+              {u._id === me._id && <span className="badge ml-2 bg-accent-50 text-accent-700">You</span>}
+            </>
+          }
+          subtitle={
+            <span className="inline-flex items-center gap-1">
+              <Phone className="h-3 w-3" /> {u.mobile}
+            </span>
+          }
+          dim={!u.isActive}
+        />
+      ),
+    },
+    {
+      key: 'role',
+      label: 'Role',
+      render: (u) =>
+        u.role === 'SUPER_ADMIN' ? (
+          <span className="badge bg-violet-50 text-violet-700">
+            <ShieldCheck className="h-3 w-3" /> Super Admin
+          </span>
+        ) : (
+          <span className="badge bg-sky-50 text-sky-700">
+            <UserRound className="h-3 w-3" /> JC
+          </span>
+        ),
+    },
+    {
+      key: 'access',
+      label: 'Access',
+      render: (u) => {
+        if (u.role === 'SUPER_ADMIN') return <span className="text-sm text-slate-400">Everything</span>;
+        if (!hasAnyAccess(u))
+          return (
+            <span className="badge bg-amber-50 text-amber-700">
+              <ShieldOff className="h-3 w-3" /> No access
+            </span>
+          );
+        const limited = (u.limitedAccess || []).filter((g) => g.jamiat);
+        const hifz = (u.hifzJamiats?.length || 0) + (u.hifzJamaats?.length || 0);
+        return (
+          <div className="flex flex-wrap justify-end gap-1 md:justify-start">
+            {u.jamiats.slice(0, 2).map((j) => (
+              <span key={j._id} className="badge bg-teal-50 text-teal-700">
+                <MapPin className="h-3 w-3" /> {j.name}
+              </span>
+            ))}
+            {u.jamiats.length > 2 && <span className="badge bg-slate-100 text-slate-600">+{u.jamiats.length - 2} more</span>}
+            {limited.length > 0 && (
+              <span className="badge bg-sky-50 text-sky-700" title={limited.map((g) => g.jamiat.name).join(', ')}>
+                <KeyRound className="h-3 w-3" /> {limited.length} limited
+              </span>
+            )}
+            {hifz > 0 && (
+              <span className="badge bg-rose-50 text-rose-700" title="Extra Hifz Us Sehhat access">
+                <HeartPulse className="h-3 w-3" /> {hifz} Hifz
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    { key: 'status', label: 'Status', render: (u) => <StatusChip active={u.isActive} /> },
+  ];
+
+  const details = (u) => {
+    if (u.role !== 'JC' || !hasAnyAccess(u)) return null;
+    const limited = (u.limitedAccess || []).filter((g) => g.jamiat);
+    const hifz = [...(u.hifzJamiats || []).map((j) => ({ ...j, whole: true })), ...(u.hifzJamaats || [])];
+    const Section = ({ icon: Icon, title, children }) => (
+      <div>
+        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+          <Icon className="h-3.5 w-3.5" /> {title}
+        </div>
+        {children}
+      </div>
+    );
+    return (
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Section icon={MapPin} title={`Full access (${u.jamiats.length})`}>
+          {u.jamiats.length ? (
+            <div className="flex flex-wrap gap-1.5">
+              {u.jamiats.map((j) => (
+                <span key={j._id} className="badge bg-teal-50 text-teal-700">{j.name}</span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-400">None</p>
+          )}
+        </Section>
+        <Section icon={KeyRound} title={`Limited access (${limited.length})`}>
+          {limited.length ? (
+            <ul className="space-y-2">
+              {limited.map((g) => (
+                <li key={g.jamiat._id} className="text-sm">
+                  <span className={`font-semibold ${g.active ? 'text-slate-800' : 'text-slate-400 line-through'}`}>{g.jamiat.name}</span>
+                  {!g.active && <span className="badge ml-1.5 bg-slate-100 text-slate-500">expired</span>}
+                  <div className="text-xs text-slate-500">{grantSummary(grantFromApi(g), activities)}</div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-400">None</p>
+          )}
+        </Section>
+        <Section icon={HeartPulse} title={`Extra Hifz Us Sehhat (${hifz.length})`}>
+          {hifz.length ? (
+            <div className="flex flex-wrap gap-1.5">
+              {hifz.map((x) => (
+                <span key={x._id} className="badge bg-rose-50 text-rose-700">
+                  {x.name}
+                  {x.whole ? ' (Jamiat)' : ''}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-400">None</p>
+          )}
+        </Section>
+      </div>
+    );
+  };
 
   return (
     <div>
@@ -526,74 +669,46 @@ export default function Users() {
           <button className="btn-primary whitespace-nowrap" onClick={() => setEditing('new')}><Plus /> Add User</button>
       </PageHeader>
       <Alert>{error}</Alert>
-      <div className="card overflow-x-auto">
-        <table className="min-w-full divide-y divide-slate-200">
-          <thead className="bg-slate-50">
-            <tr>
-              <th className="th">Name</th>
-              <th className="th">Mobile</th>
-              <th className="th">Role</th>
-              <th className="th">Jamiats</th>
-              <th className="th">Status</th>
-              <th className="th text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {filtered.map((u) => (
-              <tr key={u._id} className="hover:bg-slate-50">
-                <td className="td font-medium">{u.name}</td>
-                <td className="td">{u.mobile}</td>
-                <td className="td">
-                  <span className={`badge ${u.role === 'SUPER_ADMIN' ? 'bg-purple-100 text-purple-700' : 'bg-brand-100 text-brand-700'}`}>
-                    {ROLE_LABEL[u.role]}
-                  </span>
-                </td>
-                <td className="td">
-                  {u.role === 'SUPER_ADMIN' ? (
-                    <span className="text-slate-400">All</span>
-                  ) : u.jamiats.length || u.limitedAccess?.length || u.hifzJamiats?.length || u.hifzJamaats?.length ? (
-                    <>
-                      {u.jamiats.map((j) => j.name).join(', ')}
-                      {(u.limitedAccess || []).filter((g) => g.jamiat).map((g) => (
-                        <span
-                          key={g.jamiat._id}
-                          className={`badge ml-1 ${g.active ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-400 line-through'}`}
-                          title={g.active ? 'Limited access' : 'Limited access (expired)'}
-                        >
-                          {g.jamiat.name} (limited)
-                        </span>
-                      ))}
-                      {(u.hifzJamiats || []).map((j) => (
-                        <span key={`h-${j._id}`} className="badge ml-1 bg-teal-50 text-teal-700" title="Extra Hifz Us Sehhat access">
-                          {j.name} (Hifz Us Sehhat)
-                        </span>
-                      ))}
-                      {(u.hifzJamaats || []).map((m) => (
-                        <span key={`hm-${m._id}`} className="badge ml-1 bg-teal-50 text-teal-700" title="Extra Hifz Us Sehhat access (one Jamaat)">
-                          {m.name} (Hifz Us Sehhat)
-                        </span>
-                      ))}
-                    </>
-                  ) : (
-                    <span className="badge bg-amber-100 text-amber-700">No Jamiat (no access)</span>
-                  )}
-                </td>
-                <td className="td">
-                  <span className={`badge ${u.isActive ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-500'}`}>
-                    {u.isActive ? 'Active' : 'Inactive'}
-                  </span>
-                </td>
-                <td className="td text-right">
-                  <button className="link-action" onClick={() => setEditing(u)}>Edit</button>
-                </td>
-              </tr>
-            ))}
-            {filtered.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={6}>No users</td></tr>
-            )}
-          </tbody>
-        </table>
+
+      <StatTiles
+        tiles={[
+          { icon: UsersIcon, label: 'Total users', value: loaded ? users.length : undefined, tone: 'teal' },
+          { icon: UserCheck, label: 'Active JCs', value: loaded ? jcs.filter((u) => u.isActive).length : undefined, tone: 'sky' },
+          { icon: ShieldCheck, label: 'Super Admins', value: loaded ? users.length - jcs.length : undefined, tone: 'violet' },
+          { icon: ShieldOff, label: 'JCs without access', value: loaded ? jcs.filter((u) => !hasAnyAccess(u)).length : undefined, tone: 'amber' },
+        ]}
+      />
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="chip-group" role="group" aria-label="Show">
+          {[
+            ['', 'All'],
+            ['JC', 'JCs'],
+            ['SUPER_ADMIN', 'Super Admins'],
+            ['inactive', 'Inactive'],
+          ].map(([v, label]) => (
+            <button key={v} type="button" aria-pressed={roleFilter === v} onClick={() => setRoleFilter(v)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="text-sm text-slate-500">
+          {shown.length} user{shown.length === 1 ? '' : 's'}
+        </span>
       </div>
+
+      <RichTable
+        rows={shown}
+        loading={!loaded}
+        columns={columns}
+        details={details}
+        empty={{ icon: UsersIcon, title: 'No users found', text: 'Try another search or filter, or add a user.' }}
+        actions={(u) => (
+          <button type="button" className="icon-btn" onClick={() => setEditing(u)} title="Edit user" aria-label={`Edit ${u.name}`}>
+            <Pencil />
+          </button>
+        )}
+      />
 
       {editing === 'bulk' && (
         <Modal title="Bulk upload users (Excel)" onClose={() => setEditing(null)} wide>
