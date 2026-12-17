@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import AuditLog, { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../models/AuditLog.js';
-import { parseDateOnly } from '../utils/dates.js';
+import { parseDateOnly, todayString } from '../utils/dates.js';
 import { isValidId } from '../utils/http.js';
 
 const router = Router();
@@ -43,11 +43,27 @@ router.get('/', async (req, res) => {
 
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
   const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-  const [items, total] = await Promise.all([
+  // Summary tiles (not filtered): today and the last 7 days, India time.
+  const todayStart = new Date(parseDateOnly(todayString()).getTime() - 330 * 60000);
+  const weekStart = new Date(todayStart.getTime() - 6 * 864e5);
+  const [items, total, today, week, failedLogins, deletes] = await Promise.all([
     AuditLog.find(filter).sort({ at: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     AuditLog.countDocuments(filter),
+    AuditLog.countDocuments({ at: { $gte: todayStart } }),
+    AuditLog.countDocuments({ at: { $gte: weekStart } }),
+    AuditLog.countDocuments({ at: { $gte: weekStart }, action: 'LOGIN_FAILED' }),
+    AuditLog.countDocuments({ at: { $gte: weekStart }, action: 'DELETE' }),
   ]);
-  res.json({ items, total, page, limit, pages: Math.max(Math.ceil(total / limit), 1), entities: AUDIT_ENTITIES, actions: AUDIT_ACTIONS });
+  res.json({
+    items,
+    total,
+    page,
+    limit,
+    pages: Math.max(Math.ceil(total / limit), 1),
+    entities: AUDIT_ENTITIES,
+    actions: AUDIT_ACTIONS,
+    stats: { today, week, failedLogins, deletes },
+  });
 });
 
 export default router;

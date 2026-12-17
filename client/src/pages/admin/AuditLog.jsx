@@ -1,4 +1,23 @@
-import { ChevronLeft, ChevronRight, RotateCcw, ScrollText } from 'lucide-react';
+import {
+  Activity,
+  ArchiveRestore,
+  ArrowLeftRight,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  KeyRound,
+  LogIn,
+  LogOut,
+  Pencil,
+  Plus,
+  RotateCcw,
+  ScrollText,
+  Search,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react';
+import RichTable, { Avatar, StatTiles } from '../../components/RichTable';
 import PageHeader from '../../components/PageHeader';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, qs } from '../../api';
@@ -20,12 +39,27 @@ const ACTION_LABEL = {
 };
 
 const ACTION_STYLE = {
-  CREATE: 'bg-green-100 text-green-700',
-  UPDATE: 'bg-blue-100 text-blue-700',
-  DELETE: 'bg-red-100 text-red-700',
-  RESTORE: 'bg-teal-100 text-teal-700',
-  TRANSFER: 'bg-amber-100 text-amber-700',
-  LOGIN_FAILED: 'bg-red-100 text-red-700',
+  CREATE: 'bg-emerald-50 text-emerald-700',
+  UPDATE: 'bg-sky-50 text-sky-700',
+  DELETE: 'bg-rose-50 text-rose-700',
+  RESTORE: 'bg-teal-50 text-teal-700',
+  TRANSFER: 'bg-amber-50 text-amber-700',
+  LOGIN: 'bg-indigo-50 text-indigo-700',
+  LOGOUT: 'bg-slate-100 text-slate-600',
+  LOGIN_FAILED: 'bg-rose-50 text-rose-700',
+  PASSWORD_CHANGE: 'bg-violet-50 text-violet-700',
+};
+
+const ACTION_ICON = {
+  CREATE: Plus,
+  UPDATE: Pencil,
+  DELETE: Trash2,
+  RESTORE: ArchiveRestore,
+  TRANSFER: ArrowLeftRight,
+  LOGIN: LogIn,
+  LOGOUT: LogOut,
+  LOGIN_FAILED: ShieldAlert,
+  PASSWORD_CHANGE: KeyRound,
 };
 
 const fmtTime = (v) =>
@@ -37,36 +71,28 @@ const show = (v) => (v === null || v === undefined || v === '' ? <span className
 function Details({ item }) {
   if (item.changes?.length) {
     return (
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="text-left text-slate-500">
-            <th className="py-1 pr-3 font-medium">Field</th>
-            <th className="py-1 pr-3 font-medium">Previous value</th>
-            <th className="py-1 font-medium">New value</th>
-          </tr>
-        </thead>
-        <tbody>
-          {item.changes.map((c) => (
-            <tr key={c.field} className="border-t border-slate-200 align-top">
-              <td className="py-1 pr-3 font-medium">{c.field}</td>
-              <td className="py-1 pr-3 whitespace-pre-wrap text-red-700">{show(c.from)}</td>
-              <td className="py-1 whitespace-pre-wrap text-green-700">{show(c.to)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="space-y-2">
+        <div className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">Changes ({item.changes.length})</div>
+        {item.changes.map((c) => (
+          <div key={c.field} className="grid gap-2 rounded-lg bg-surface p-3 text-xs ring-1 ring-slate-200/70 sm:grid-cols-[10rem_1fr_1fr] dark:ring-white/10">
+            <div className="font-bold text-slate-700">{c.field}</div>
+            <div className="rounded-md bg-rose-50 px-2 py-1 whitespace-pre-wrap text-rose-700 line-through decoration-rose-300 dark:bg-rose-500/10">{show(c.from)}</div>
+            <div className="rounded-md bg-emerald-50 px-2 py-1 whitespace-pre-wrap text-emerald-700 dark:bg-emerald-500/10">{show(c.to)}</div>
+          </div>
+        ))}
+      </div>
     );
   }
   const snap = item.after || item.before;
   if (!snap) return <div className="text-xs text-slate-500">No further details.</div>;
   return (
     <div>
-      <div className="mb-1 text-xs font-medium text-slate-500">{item.after ? 'Saved data' : 'Data at the time of deletion'}</div>
-      <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
+      <div className="mb-2 text-[11px] font-bold tracking-wider text-slate-500 uppercase">{item.after ? 'Saved data' : 'Data at the time of deletion'}</div>
+      <dl className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[max-content_1fr]">
         {Object.entries(snap).map(([k, v]) => (
           <Fragment key={k}>
-            <dt className="font-medium">{k}</dt>
-            <dd className="whitespace-pre-wrap">{show(v)}</dd>
+            <dt className="font-bold text-slate-600">{k}</dt>
+            <dd className="whitespace-pre-wrap text-slate-800">{show(v)}</dd>
           </Fragment>
         ))}
       </dl>
@@ -80,7 +106,6 @@ export default function AuditLog() {
   const [data, setData] = useState({ items: [], total: 0, pages: 1, entities: [], actions: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState(null);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -109,6 +134,15 @@ export default function AuditLog() {
     <div>
       <PageHeader icon={ScrollText} title="Audit Log" subtitle="Every change in the system: who did it, when, and the previous and new values" />
 
+      <StatTiles
+        tiles={[
+          { icon: Clock, label: 'Events today', value: data.stats?.today, tone: 'teal' },
+          { icon: CalendarDays, label: 'Last 7 days', value: data.stats?.week, tone: 'sky' },
+          { icon: Trash2, label: 'Deletes (7 days)', value: data.stats?.deletes, tone: 'rose' },
+          { icon: ShieldAlert, label: 'Failed logins (7 days)', value: data.stats?.failedLogins, tone: 'amber' },
+        ]}
+      />
+
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
         <select className="input" value={filters.entity} onChange={setFilter('entity')}>
           <option value="">All types</option>
@@ -124,7 +158,10 @@ export default function AuditLog() {
         </select>
         <input type="date" className="input" title="From date" value={filters.from} onChange={setFilter('from')} />
         <input type="date" className="input" title="To date" value={filters.to} onChange={setFilter('to')} />
-        <input className="input" placeholder="Search user or text" value={filters.q} onChange={setFilter('q')} />
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input className="input pl-10" placeholder="Search user or text" value={filters.q} onChange={setFilter('q')} />
+        </div>
         <button
           className="btn-secondary"
           onClick={() => {
@@ -138,61 +175,64 @@ export default function AuditLog() {
 
       <Alert>{error}</Alert>
 
-      <div className="card overflow-x-auto">
-        <table className="min-w-full divide-y divide-slate-200">
-          <thead className="bg-slate-50">
-            <tr>
-              <th className="th">Date & time</th>
-              <th className="th">User</th>
-              <th className="th">Action</th>
-              <th className="th">Type</th>
-              <th className="th">What happened</th>
-              <th className="th text-right">Details</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {loading && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={6}>Loading…</td></tr>
-            )}
-            {!loading && data.items.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={6}>No log entries</td></tr>
-            )}
-            {!loading &&
-              data.items.map((item) => (
-                <Fragment key={item._id}>
-                  <tr className="hover:bg-slate-50">
-                    <td className="td whitespace-nowrap text-xs">{fmtTime(item.at)}</td>
-                    <td className="td text-sm">
-                      {item.actorName || <span className="text-slate-400">—</span>}
-                      {item.actorMobile && <div className="text-xs text-slate-500">{item.actorMobile}</div>}
-                    </td>
-                    <td className="td">
-                      <span className={`badge ${ACTION_STYLE[item.action] || 'bg-slate-100 text-slate-600'}`}>
-                        {ACTION_LABEL[item.action] || item.action}
-                      </span>
-                    </td>
-                    <td className="td text-sm">{item.entity === 'Auth' ? 'Login' : item.entity}</td>
-                    <td className="td text-sm">{item.summary}</td>
-                    <td className="td text-right">
-                      {(item.changes?.length || item.before || item.after) && (
-                        <button className="link-action" onClick={() => setOpen(open === item._id ? null : item._id)}>
-                          {open === item._id ? 'Hide' : 'View'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                  {open === item._id && (
-                    <tr className="bg-slate-50">
-                      <td className="td" colSpan={6}>
-                        <Details item={item} />
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              ))}
-          </tbody>
-        </table>
-      </div>
+      <RichTable
+        rows={data.items}
+        loading={loading}
+        empty={{ icon: ScrollText, title: 'No log entries', text: 'Try another filter or date range.' }}
+        columns={[
+          {
+            key: 'what',
+            label: 'What happened',
+            primary: true,
+            render: (item) => {
+              const Icon = ACTION_ICON[item.action] || Activity;
+              return (
+                <div className="flex items-center gap-3">
+                  <Avatar icon={Icon} tone={ACTION_STYLE[item.action] || 'bg-slate-100 text-slate-600'} />
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-900">{item.summary}</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span className={`badge ${ACTION_STYLE[item.action] || 'bg-slate-100 text-slate-600'}`}>{ACTION_LABEL[item.action] || item.action}</span>
+                      <span className="badge bg-slate-100 text-slate-600">{item.entity === 'Auth' ? 'Login' : item.entity}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            },
+          },
+          {
+            key: 'user',
+            label: 'User',
+            render: (item) =>
+              item.actorName ? (
+                <div className="flex items-center justify-end gap-2.5 md:justify-start">
+                  <Avatar name={item.actorName} className="!h-8 !w-8 !rounded-lg text-[10px]" />
+                  <div className="min-w-0 text-left">
+                    <div className="text-sm font-semibold text-slate-800">{item.actorName}</div>
+                    {item.actorMobile && <div className="text-xs text-slate-500">{item.actorMobile}</div>}
+                  </div>
+                </div>
+              ) : (
+                <span className="text-slate-400">—</span>
+              ),
+          },
+          {
+            key: 'at',
+            label: 'Date & time',
+            className: 'whitespace-nowrap',
+            render: (item) => {
+              const [d, t] = fmtTime(item.at).split(', ');
+              return (
+                <div>
+                  <div className="text-sm font-semibold text-slate-700">{d}</div>
+                  <div className="text-xs text-slate-500">{t}</div>
+                </div>
+              );
+            },
+          },
+        ]}
+        details={(item) => (item.changes?.length || item.before || item.after ? <Details item={item} /> : null)}
+      />
 
       <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
         <span>{data.total} entries</span>
