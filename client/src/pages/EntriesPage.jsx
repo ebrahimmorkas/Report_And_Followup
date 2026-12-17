@@ -23,8 +23,12 @@ import {
   ShieldAlert,
   Trash2,
   TrendingUp,
+  AlertTriangle,
+  CheckCircle2,
+  ListFilter,
 } from 'lucide-react';
 import { initials } from '../components/Layout';
+import RichTable, { TitleCell } from '../components/RichTable';
 import { avatarTone, CATEGORY_ICON, timeAgo } from './Home';
 import { fmtDateTime, HistoryModal } from '../components/EditHistory';
 import PageHeader from '../components/PageHeader';
@@ -77,51 +81,71 @@ function SortButton({ label, sortKey, sort, onSort }) {
 /** Jamaats with no entry for the selected activity (the "Not filled" view). */
 function NotFilledTable({ data, loading, needActivity, filters, canAdd, onAdd, title }) {
   const anyAdd = data.items.some((j) => canAdd(j.jamiat._id));
-  const colCount = anyAdd ? 3 : 2;
   const range = [filters.from && `from ${fmtDate(filters.from)}`, filters.to && `to ${fmtDate(filters.to)}`].filter(Boolean).join(' ');
+  if (needActivity) {
+    return (
+      <div className="card flex flex-col items-center p-12 text-center">
+        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 text-amber-500 ring-1 ring-amber-100 dark:from-white/5 dark:to-white/5">
+          <ListFilter className="h-7 w-7" />
+        </div>
+        <div className="font-bold text-slate-900">Pick an activity</div>
+        <p className="mt-1 text-sm text-slate-500">Select an activity above to see which Jamaats have not filled it.</p>
+      </div>
+    );
+  }
   return (
-    <div className="card overflow-x-auto">
-      {!needActivity && data.activity && (
-        <div className="rounded-t-2xl border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800 max-md:mb-3 max-md:rounded-2xl max-md:border">
-          Jamaats with no {title} entry for <b>{data.activity.name}</b>
-          {range && <> dated {range}</>}
+    <div>
+      {data.activity && (
+        <div className="mb-3 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/5">
+          <AlertTriangle className="mt-px h-[18px] w-[18px] shrink-0" />
+          <div>
+            <b>{loading ? '…' : data.total ?? data.items.length}</b> Jamaat{(data.total ?? data.items.length) === 1 ? '' : 's'} with no {title} entry for <b>{data.activity.name}</b>
+            {range && <> dated {range}</>}
+          </div>
         </div>
       )}
-      <table className="min-w-full divide-y divide-slate-200">
-        <thead className="bg-slate-50">
-          <tr>
-            <th className="th">Jamiat</th>
-            <th className="th">Jamaat</th>
-            {anyAdd && <th className="th text-right">Actions</th>}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {needActivity && (
-            <tr><td className="td py-8 text-center text-slate-500" colSpan={colCount}>Select an activity above to see which Jamaats have not filled it.</td></tr>
-          )}
-          {!needActivity && loading && (
-            <tr><td className="td py-8 text-center text-slate-400" colSpan={colCount}>Loading…</td></tr>
-          )}
-          {!needActivity && !loading && data.items.length === 0 && (
-            <tr><td className="td py-8 text-center text-emerald-600" colSpan={colCount}>Every Jamaat has filled this activity</td></tr>
-          )}
-          {!needActivity &&
-            !loading &&
-            data.items.map((j) => (
-              <tr key={j._id} className="hover:bg-slate-50">
-                <td className="td">{j.jamiat?.name}</td>
-                <td className="td font-medium">{j.name}</td>
-                {anyAdd && (
-                  <td className="td whitespace-nowrap text-right">
-                    {canAdd(j.jamiat._id) && (
-                      <button className="link-action" onClick={() => onAdd(j)}><Plus className="h-4 w-4" /> Add</button>
-                    )}
-                  </td>
-                )}
-              </tr>
-            ))}
-        </tbody>
-      </table>
+      <RichTable
+        rows={data.items}
+        loading={loading}
+        empty={{ icon: CheckCircle2, title: 'All done!', text: 'Every Jamaat has filled this activity.' }}
+        columns={[
+          {
+            key: 'jamaat',
+            label: 'Jamaat',
+            primary: true,
+            render: (j) => (
+              <TitleCell
+                name={j.name}
+                title={j.name}
+                subtitle={
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3 w-3" /> {j.jamiat?.name}
+                  </span>
+                }
+              />
+            ),
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            render: () => (
+              <span className="badge bg-amber-50 text-amber-700">
+                <AlertTriangle className="h-3 w-3" /> Not filled
+              </span>
+            ),
+          },
+        ]}
+        actions={
+          anyAdd
+            ? (j) =>
+                canAdd(j.jamiat._id) ? (
+                  <button className="btn-secondary px-3 py-1.5 text-xs" onClick={() => onAdd(j)}>
+                    <Plus /> Add entry
+                  </button>
+                ) : null
+            : undefined
+        }
+      />
     </div>
   );
 }

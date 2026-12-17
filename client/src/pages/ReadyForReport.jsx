@@ -1,4 +1,6 @@
-import { ArrowRightLeft, ClipboardCheck, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, Calendar, CalendarClock, CheckCircle2, ClipboardCheck, FileText, Layers, ListChecks, MapPin, ShieldAlert } from 'lucide-react';
+import RichTable, { StatTiles, TitleCell } from '../components/RichTable';
+import { CATEGORY_ICON } from './Home';
 import PageHeader from '../components/PageHeader';
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
@@ -19,23 +21,21 @@ export const notifyReadyChanged = () => window.dispatchEvent(new Event('ready:ch
 
 function ActivityCell({ item }) {
   const cat = entryCategory(item);
+  const Icon = CATEGORY_ICON[cat];
   return (
-    <>
-      {item.customActivity ? (
-        <>
-          {item.customActivity}
-          <span className="badge ml-1 bg-brand-50 text-brand-600">new</span>
-          {item.inPlaceOf && <div className="text-xs text-slate-500">in place of {item.inPlaceOf.name}</div>}
-        </>
-      ) : (
-        item.activity?.name
-      )}
+    <div className="min-w-0">
+      <div className="font-semibold text-slate-800">
+        {item.customActivity || item.activity?.name}
+        {item.customActivity && <span className="badge ml-1.5 bg-accent-50 text-accent-700">new</span>}
+      </div>
+      {item.inPlaceOf && <div className="text-xs text-slate-500">in place of {item.inPlaceOf.name}</div>}
       {cat && (
-        <div className="mt-1">
-          <span className={`badge ${CATEGORY_STYLE[cat] || ''}`}>{cat}</span>
-        </div>
+        <span className={`badge mt-1.5 ${CATEGORY_STYLE[cat] || ''}`}>
+          {Icon && <Icon className="h-3 w-3" />}
+          {cat}
+        </span>
       )}
-    </>
+    </div>
   );
 }
 
@@ -206,65 +206,128 @@ export default function ReadyForReport() {
       <Alert type="success">{success}</Alert>
       <Alert>{error}</Alert>
 
-      <div className="card overflow-x-auto">
-        <table className="min-w-full divide-y divide-slate-200">
-          <thead className="bg-slate-50">
-            <tr>
-              <th className="th">Jamiat</th>
-              <th className="th">Jamaat</th>
-              <th className="th">Activity</th>
-              <th className="th">Planned</th>
-              <th className="th">Extra activities</th>
-              <th className="th">Description</th>
-              <th className="th">Issues</th>
-              <th className="th text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {loading && <tr><td className="td py-8 text-center text-slate-400" colSpan={8}>Loading…</td></tr>}
-            {!loading && items.length === 0 && (
-              <tr><td className="td py-8 text-center text-slate-400" colSpan={8}>Nothing ready for report</td></tr>
-            )}
-            {!loading &&
-              items.map((item) => {
-                const upcoming = toInputDate(item.plannedDate) > today;
-                return (
-                  <tr key={item._id} className="hover:bg-slate-50">
-                    <td className="td">{item.jamiat?.name}</td>
-                    <td className="td font-medium">{item.jamaat?.name}</td>
-                    <td className="td">
-                      <ActivityCell item={item} />
-                      <SubAnswersLink item={item} />
-                    </td>
-                    <td className="td whitespace-nowrap">
-                      {fmtDate(item.plannedDate)}
-                      {upcoming && <div className="text-xs text-amber-600">upcoming</div>}
-                    </td>
-                    <td className="td">
-                      {item.extraActivities.length === 0 ? (
-                        <span className="text-slate-400">—</span>
-                      ) : (
-                        <ul className="space-y-0.5">{item.extraActivities.map((e, i) => <li key={i}>{e.name}</li>)}</ul>
-                      )}
-                    </td>
-                    <td className="td max-w-xs whitespace-pre-wrap break-words">{item.description || <span className="text-slate-400">—</span>}</td>
-                    <td className="td max-w-xs whitespace-pre-wrap break-words">{item.issues || <span className="text-slate-400">—</span>}</td>
-                    <td className="td whitespace-nowrap text-right">
-                      {item.alreadyReported ? (
-                        <span className="text-xs text-slate-500" title="Delete this follow-up from the Follow-up page if it is no longer needed.">
-                          Already in Report ({fmtDate(item.alreadyReported.conductedDate)})
-                        </span>
-                      ) : (
-                        <button className="btn-primary px-3 py-2" onClick={() => { setSuccess(''); setMoving(item); }}><ArrowRightLeft /> Move to Report</button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-          </tbody>
-        </table>
-      </div>
-      <div className="mt-4 stat-pill">{items.length} entr{items.length === 1 ? 'y' : 'ies'}</div>
+      <StatTiles
+        tiles={[
+          { icon: ListChecks, label: 'Total', value: loading ? undefined : items.length, tone: 'teal' },
+          { icon: ArrowRightLeft, label: 'Ready to move', value: loading ? undefined : items.filter((i) => !i.alreadyReported).length, tone: 'sky' },
+          { icon: CalendarClock, label: 'Upcoming', value: loading ? undefined : items.filter((i) => toInputDate(i.plannedDate) > today).length, tone: 'amber' },
+          { icon: CheckCircle2, label: 'Already in Report', value: loading ? undefined : items.filter((i) => i.alreadyReported).length, tone: 'violet' },
+        ]}
+      />
+
+      <RichTable
+        rows={items}
+        loading={loading}
+        empty={{ icon: ClipboardCheck, title: 'Nothing ready for report', text: 'Follow-ups appear here when the Super Admin moves their activity to Report.' }}
+        columns={[
+          {
+            key: 'jamaat',
+            label: 'Jamaat',
+            primary: true,
+            render: (item) => (
+              <TitleCell
+                name={item.jamaat?.name}
+                title={item.jamaat?.name}
+                subtitle={
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3 w-3" /> {item.jamiat?.name}
+                  </span>
+                }
+              />
+            ),
+          },
+          { key: 'activity', label: 'Activity', render: (item) => <ActivityCell item={item} /> },
+          {
+            key: 'planned',
+            label: 'Planned',
+            className: 'whitespace-nowrap',
+            render: (item) => (
+              <div className="inline-flex flex-col items-end gap-1 md:items-start">
+                <span className="inline-flex items-center gap-1.5 text-slate-600">
+                  <Calendar className="h-4 w-4 text-slate-400" />
+                  {fmtDate(item.plannedDate) || '—'}
+                </span>
+                {toInputDate(item.plannedDate) > today && <span className="badge bg-amber-50 text-amber-700">upcoming</span>}
+              </div>
+            ),
+          },
+          {
+            key: 'extras',
+            label: 'Extra activities',
+            render: (item) =>
+              item.extraActivities.length ? (
+                <span className="badge bg-indigo-50 text-indigo-700" title={item.extraActivities.map((e) => e.name).join(', ')}>
+                  <Layers className="h-3 w-3" /> {item.extraActivities.length}
+                </span>
+              ) : (
+                <span className="text-slate-300">—</span>
+              ),
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            render: (item) =>
+              item.alreadyReported ? (
+                <span className="badge bg-violet-50 text-violet-700" title="Delete this follow-up from the Follow-up page if it is no longer needed.">
+                  <CheckCircle2 className="h-3 w-3" /> In Report ({fmtDate(item.alreadyReported.conductedDate)})
+                </span>
+              ) : (
+                <span className="badge bg-sky-50 text-sky-700">
+                  <ArrowRightLeft className="h-3 w-3" /> Ready
+                </span>
+              ),
+          },
+        ]}
+        details={(item) => {
+          const parts = [
+            ['Description', item.description, FileText],
+            ['Issues', item.issues, AlertTriangle],
+          ].filter(([, v]) => v);
+          if (!parts.length && !item.extraActivities.length && !item.subAnswers?.length) return null;
+          return (
+            <div className="space-y-4">
+              {parts.length > 0 && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {parts.map(([label, value, Icon]) => (
+                    <div key={label}>
+                      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+                        <Icon className="h-3.5 w-3.5" /> {label}
+                      </div>
+                      <p className="text-sm whitespace-pre-wrap break-words text-slate-700">{value}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {item.extraActivities.length > 0 && (
+                <div>
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+                    <Layers className="h-3.5 w-3.5" /> Extra activities
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {item.extraActivities.map((e, i) => (
+                      <span key={i} className="badge bg-indigo-50 text-indigo-700">{e.name}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <SubAnswersLink item={item} />
+            </div>
+          );
+        }}
+        actions={(item) =>
+          item.alreadyReported ? null : (
+            <button
+              className="btn-primary px-3 py-2"
+              onClick={() => {
+                setSuccess('');
+                setMoving(item);
+              }}
+            >
+              <ArrowRightLeft /> Move to Report
+            </button>
+          )
+        }
+      />
 
       {moving && (
         <Modal title="Move to Report" onClose={() => setMoving(null)} wide>

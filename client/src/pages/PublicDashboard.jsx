@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom';
 import { api, download, fmtDate, qs } from '../api';
 import Modal from '../components/Modal';
 import { DarkGlow, ThemeToggle } from '../components/Layout';
+import { Avatar } from '../components/RichTable';
 import { useResponsiveTables } from '../responsiveTables';
 import { EXPORT_LAYOUTS } from './entryKinds';
 
@@ -321,7 +322,7 @@ const linkClass = 'font-medium text-brand-600 underline decoration-brand-200 und
 /** Table level 1: one row per Jamiat. Clicking a Jamiat opens its Jamaats. */
 function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
   return (
-    <table className="min-w-full text-sm">
+    <table className="rich min-w-full text-sm">
       <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
         <tr>
           <th className="px-5 py-3 text-left font-semibold">Jamiat</th>
@@ -335,12 +336,15 @@ function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
-        {rows.map((r) => (
-          <tr key={r._id} className="transition hover:bg-brand-50/40">
+        {rows.map((r, i) => (
+          <tr key={r._id} className={`data-row transition ${i % 2 ? 'zebra' : ''}`}>
             <td className="px-5 py-3">
-              <button type="button" className={`${linkClass} text-left text-slate-800`} title={`See the Jamaats of ${r.name}`} onClick={() => onOpen(r)}>
-                {r.name}
-              </button>
+              <span className="flex items-center gap-3">
+                <Avatar name={r.name} className="!h-9 !w-9 !rounded-lg text-[10px]" />
+                <button type="button" className={`${linkClass} text-left text-slate-800`} title={`See the Jamaats of ${r.name}`} onClick={() => onOpen(r)}>
+                  {r.name}
+                </button>
+              </span>
             </td>
             <td className="px-3 py-3 text-right tabular-nums text-slate-600">{r.total}</td>
             <td className="px-3 py-3">
@@ -385,7 +389,7 @@ function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
 /** Table level 2: the Jamaats of one Jamiat, with what each answered. */
 function JamaatRows({ rows, loading, answers, showOther, search, onOther }) {
   return (
-    <table className="min-w-full text-sm">
+    <table className="rich min-w-full text-sm">
       <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
         <tr>
           <th className="px-5 py-3 text-left font-semibold">Jamaat</th>
@@ -401,9 +405,14 @@ function JamaatRows({ rows, loading, answers, showOther, search, onOther }) {
           <tr><td className="py-8 text-center text-slate-400" colSpan={3 + answers.length}>Loading…</td></tr>
         )}
         {!loading &&
-          rows.map((j) => (
-            <tr key={j._id} className="transition hover:bg-brand-50/40">
-              <td className="px-5 py-3 font-medium text-slate-800">{j.name}</td>
+          rows.map((j, i) => (
+            <tr key={j._id} className={`data-row transition ${i % 2 ? 'zebra' : ''}`}>
+              <td className="px-5 py-3 font-semibold text-slate-800">
+                <span className="flex items-center gap-3">
+                  <Avatar name={j.name} className="!h-9 !w-9 !rounded-lg text-[10px]" />
+                  {j.name}
+                </span>
+              </td>
               <td className="px-3 py-3 whitespace-nowrap">
                 {j.filled ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700">

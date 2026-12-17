@@ -1,4 +1,5 @@
-import { ArrowLeft, CalendarClock, FileText, Save, Undo2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Building2, CalendarClock, CheckCircle2, CircleDashed, FileText, PencilLine, Save, Search, Undo2 } from 'lucide-react';
+import { Avatar, StatTiles } from '../components/RichTable';
 import PageHeader from '../components/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -387,16 +388,27 @@ export default function EntriesBulk({ kind }) {
 
       {data && !loading && (
         <>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <StatTiles
+            tiles={[
+              { icon: Building2, label: 'Jamaats', value: data.rows.length, tone: 'teal' },
+              { icon: CheckCircle2, label: 'Already filled', value: filledCount, tone: 'violet' },
+              { icon: CircleDashed, label: 'Not filled yet', value: data.rows.length - filledCount, tone: 'sky' },
+              { icon: PencilLine, label: 'Changed, not saved', value: changedIds.length, tone: 'amber' },
+            ]}
+          />
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-slate-600">
               <b>{data.activity.name}</b> in <b>{data.jamiat.name}</b>: {data.rows.length} Jamaats, {filledCount} already filled.
               {showDate && data.activity.defaultDate && <> New rows start with the date {toInputDate(data.activity.defaultDate).split('-').reverse().join('-')}.</>}
             </p>
-            <input type="search" className="input max-w-xs" placeholder="Search Jamaat" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search Jamaat" />
+            <div className="relative w-full sm:max-w-xs">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input type="search" className="input pl-10" placeholder="Search Jamaat" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search Jamaat" />
+            </div>
           </div>
           <div className="card overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200">
-              <thead className="bg-slate-50">
+            <table className="rich min-w-full">
+              <thead>
                 <tr>
                   <th className="th w-10">#</th>
                   <th className="th min-w-[150px]">Jamaat</th>
@@ -408,7 +420,7 @@ export default function EntriesBulk({ kind }) {
                   <th className={`th ${cfg.extraDates ? 'min-w-[320px]' : 'min-w-[190px]'}`}>Extra activities{cfg.extraDates && ' (name + date)'}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {rows.map((r, i) => {
                   const id = r.jamaat._id;
                   const d = drafts[id];
@@ -418,17 +430,37 @@ export default function EntriesBulk({ kind }) {
                   const locked = !r.canSave;
                   const aa = r.entry?.activityAnswers;
                   return (
-                    <tr key={id} className={err ? 'bg-red-50/60' : changed ? 'bg-amber-50/60' : ''}>
-                      <td className="td text-slate-400">{i + 1}</td>
+                    <tr
+                      key={id}
+                      className={`data-row align-top ${i % 2 ? 'zebra' : ''} ${
+                        err ? '!bg-rose-50/70 shadow-[inset_4px_0_0_#f43f5e] dark:!bg-rose-500/10' : changed ? '!bg-amber-50/70 shadow-[inset_4px_0_0_#f59e0b] dark:!bg-amber-500/10' : ''
+                      } ${locked ? 'opacity-70' : ''}`}
+                    >
                       <td className="td">
-                        <div className="font-medium text-slate-800">{r.jamaat.name}</div>
-                        <div className="mt-0.5 flex flex-wrap gap-1">
-                          {r.entry ? (
-                            <span className="badge bg-emerald-50 text-emerald-700">Filled</span>
-                          ) : (
-                            <span className="badge bg-slate-100 text-slate-500">Not filled</span>
-                          )}
-                          {changed && <span className="badge bg-amber-100 text-amber-800">Changed</span>}
+                        <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-slate-100 px-1 text-[11px] font-bold text-slate-500 tabular-nums dark:bg-white/5">{i + 1}</span>
+                      </td>
+                      <td className="td">
+                        <div className="flex items-start gap-2.5">
+                          <Avatar name={r.jamaat.name} className="!h-9 !w-9 !rounded-lg text-[10px]" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900">{r.jamaat.name}</div>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {r.entry ? (
+                                <span className="badge bg-emerald-50 text-emerald-700">
+                                  <CheckCircle2 className="h-3 w-3" /> Filled
+                                </span>
+                              ) : (
+                                <span className="badge bg-slate-100 text-slate-500">
+                                  <CircleDashed className="h-3 w-3" /> Not filled
+                                </span>
+                              )}
+                              {changed && (
+                                <span className="badge bg-amber-50 text-amber-700">
+                                  <PencilLine className="h-3 w-3" /> Changed
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </div>
                         {r.entry?.customActivity && (
                           <p className="mt-1 text-xs text-slate-500">Done as new activity “{r.entry.customActivity}”. Edit it from the {cfg.title} list.</p>
@@ -440,7 +472,11 @@ export default function EntriesBulk({ kind }) {
                           </p>
                         )}
                         {r.entry?.hasSubAnswers && <p className="mt-1 text-xs text-slate-500">Sub activity answers kept as they are</p>}
-                        {err && <p className="mt-1 text-xs font-medium text-red-700">{err}</p>}
+                        {err && (
+                          <p className="mt-1.5 flex items-start gap-1 text-xs font-semibold text-rose-700">
+                            <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" /> {err}
+                          </p>
+                        )}
                       </td>
                       {showDate && (
                         <td className="td">
