@@ -1,5 +1,5 @@
 import { BarChart3, CheckCircle2, ClipboardCheck, FileDown, FileText, Layers, ListChecks, MessageSquareText, Pencil, Plus, Upload } from 'lucide-react';
-import RichTable, { StatTiles, StatusChip, TitleCell } from '../../components/RichTable';
+import RichTable, { StatTiles, TitleCell } from '../../components/RichTable';
 import { CATEGORY_ICON } from '../Home';
 import PageHeader from '../../components/PageHeader';
 import { useEffect, useRef, useState } from 'react';
@@ -741,6 +741,31 @@ function ActivityForm({ initial, onSaved, onCancel }) {
   );
 }
 
+/** On / off switch for an activity's Active setting (no confirmation). */
+function ActiveSwitch({ activity, onChange }) {
+  const on = Boolean(activity.isActive);
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-2" title={on ? 'Active: click to deactivate' : 'Inactive: click to activate'}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={`${on ? 'Deactivate' : 'Activate'} ${activity.name}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onChange(activity, !on);
+        }}
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
+          on ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+        }`}
+      >
+        <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-4' : 'translate-x-0.5'}`} />
+      </button>
+      <span className={`text-xs font-medium ${on ? 'text-emerald-700' : 'text-slate-500'}`}>{on ? 'Active' : 'Inactive'}</span>
+    </label>
+  );
+}
+
 /** Public dashboard link of one activity: copy / open, turn on or off, or make a new link. */
 function DashboardLink({ activity, onChanged }) {
   const [a, setA] = useState(activity);
@@ -836,6 +861,19 @@ export default function Activities() {
     load();
   }, []);
 
+  /** Turns an activity on / off straight from the table (shown at once; put back if the save fails). */
+  const setActive = async (a, isActive) => {
+    setError('');
+    const put = (v) => setActivities((list) => list.map((x) => (x._id === a._id ? { ...x, isActive: v } : x)));
+    put(isActive);
+    try {
+      await api.post(`/activities/${a._id}/active`, { isActive });
+    } catch (e) {
+      put(!isActive);
+      setError(e.message);
+    }
+  };
+
   useLive(['activities'], () => load());
 
   const columns = [
@@ -900,7 +938,7 @@ export default function Activities() {
           <span className="text-slate-300">—</span>
         ),
     },
-    { key: 'status', label: 'Status', render: (a) => <StatusChip active={a.isActive} /> },
+    { key: 'status', label: 'Status', render: (a) => <ActiveSwitch activity={a} onChange={setActive} /> },
   ];
 
   const details = (a) => {

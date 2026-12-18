@@ -160,6 +160,25 @@ router.put('/:id', adminOnly, async (req, res) => {
   }
 });
 
+// ---------- Active / inactive straight from the Activities table ----------
+router.post('/:id/active', adminOnly, async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Activity not found' });
+  if (typeof req.body?.isActive !== 'boolean') return res.status(400).json({ message: 'Invalid value' });
+  const before = await Activity.findById(req.params.id).lean();
+  if (!before) return res.status(404).json({ message: 'Activity not found' });
+  if (before.isActive === req.body.isActive) return res.json({ activity: before });
+  const activity = await Activity.findByIdAndUpdate(before._id, { isActive: req.body.isActive }, { new: true }).lean();
+  await audit(req, {
+    action: 'UPDATE',
+    entity: 'Activity',
+    entityId: activity._id,
+    summary: `${activity.isActive ? 'Activated' : 'Deactivated'} activity ${activity.name}`,
+    before: { Active: yesNo(before.isActive) },
+    after: { Active: yesNo(activity.isActive) },
+  });
+  res.json({ activity });
+});
+
 // ---------- Public dashboard link ----------
 // action: 'new' = make a new link (the old one stops working) and turn it on; 'on' / 'off' = turn the link on / off.
 router.post('/:id/dashboard', adminOnly, async (req, res) => {
