@@ -18,8 +18,8 @@ import { textMode } from '../fieldRules';
 /**
  * Report / Follow-up Bulk: pick a Jamiat and an activity, then fill or edit every Jamaat in one table and save
  * all changed rows at once. Only the activity's own answers (one, plus combinable ones), date, text fields
- * (Follow-up: description, issues; Report: remarks) and extra activities (Report: with dates) are edited here;
- * a legacy "Other" and sub activity answers already on an entry are kept by the server.
+ * (Follow-up: description, issues; Report: notes), the remarks of the activity and extra activities (Report: with dates) are edited here;
+ * a legacy "Other" and sub activity answers and remarks already on an entry are kept by the server.
  */
 
 const BULK = {
@@ -45,7 +45,7 @@ const BULK = {
     module: 'report',
     dateField: 'conductedDate',
     dateLabel: 'Conducted date',
-    texts: [{ key: 'remarks', label: 'Remarks' }],
+    texts: [{ key: 'remarks', label: 'Notes' }],
     extraDates: true, // every extra activity needs a name and a date
     noFuture: true, // "report = event completed"
   },
@@ -58,6 +58,8 @@ function toDraft(cfg, row, defaultDate) {
     date: e ? toInputDate(e[cfg.dateField]) : toInputDate(defaultDate),
     answers: e?.activityAnswers?.answers || [],
     details: toDetailState(e?.activityAnswers?.details),
+    remarks: e?.activityRemarks?.answers || [],
+    remarkDetails: toDetailState(e?.activityRemarks?.details),
     ...Object.fromEntries(cfg.texts.map((t) => [t.key, e?.[t.key] || ''])),
     extras: (e?.extraActivities || []).map((x) => ({ name: x.name, date: toInputDate(x.date) })),
   };
@@ -65,10 +67,17 @@ function toDraft(cfg, row, defaultDate) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const cleanExtras = (list) => list.map((x) => ({ name: x.name.trim(), date: x.date || '' })).filter((x) => x.name || x.date);
+/** Details of the ticked answers that have something filled in (for change detection). */
+const filledDetails = (answers, details) =>
+  toDetailBody(answers, details)
+    .filter((x) => x.date || x.description.trim())
+    .map((x) => ({ ...x, description: x.description.trim() }));
+
 const comparable = (cfg, d) => ({
   ...d,
   // Only the ticked answers' details count (unticked answers' boxes are not saved).
-  details: toDetailBody(d.answers, d.details).filter((x) => x.date || x.description.trim()).map((x) => ({ ...x, description: x.description.trim() })),
+  details: filledDetails(d.answers, d.details),
+  remarkDetails: filledDetails(d.remarks, d.remarkDetails),
   ...Object.fromEntries(cfg.texts.map((t) => [t.key, d[t.key].trim()])),
   extras: cleanExtras(d.extras),
 });
@@ -77,7 +86,7 @@ const comparable = (cfg, d) => ({
  * Answer dropdown (answers of the main activity): normal answers are radio buttons (one only, click again to
  * clear), combinable answers are tick boxes that can go with the answers their combine list allows.
  */
-function AnswerSelect({ options, rules, value, onChange, disabled }) {
+function AnswerSelect({ options, rules, value, onChange, disabled, placeholder = 'Select answers' }) {
   const [pos, setPos] = useState(null); // fixed position of the open list (it floats over the scrolling table)
   const open = Boolean(pos);
   const boxRef = useRef(null);
@@ -132,7 +141,7 @@ function AnswerSelect({ options, rules, value, onChange, disabled }) {
               </span>
             ))
           ) : (
-            <span className="text-slate-400">Select answers</span>
+            <span className="text-slate-400">{placeholder}</span>
           )}
         </span>
         <span className="text-xs text-slate-400">▾</span>
@@ -160,7 +169,7 @@ function AnswerSelect({ options, rules, value, onChange, disabled }) {
               </label>
             </li>
           ))}
-          {!all.length && <li className="px-3 py-2 text-slate-400">This activity has no answers</li>}
+          {!all.length && <li className="px-3 py-2 text-slate-400">Nothing to pick</li>}
         </ul>,
           document.body
         )}
@@ -306,6 +315,9 @@ export default function EntriesBulk({ kind }) {
         [cfg.dateField]: d.date,
         answers: d.answers,
         ...(cfg.answerDetails ? { answerDetails: toDetailBody(d.answers, d.details) } : {}),
+        // Remarks of the activity (with their dates / descriptions, in both tabs).
+        remarks: d.remarks,
+        remarkDetails: toDetailBody(d.remarks, d.remarkDetails),
         ...Object.fromEntries(cfg.texts.map((t) => [t.key, d[t.key]])),
         extraActivities: cleanExtras(d.extras).map((x) => (cfg.extraDates ? x : { name: x.name })),
       };
@@ -332,6 +344,11 @@ export default function EntriesBulk({ kind }) {
   const answerOptions = data ? data.activity.answers.map((a) => a.text) : [];
   const answerRules = activityRules(data ? data.activity.answers : []);
   const answerModes = activityAnswerModes(data?.activity);
+  // Remarks column: only when the activity has remarks (or an entry already has some).
+  const remarkOptions = data ? (data.activity.remarks || []).map((a) => a.text) : [];
+  const remarkRules = activityRules(data ? data.activity.remarks || [] : []);
+  const remarkModes = activityAnswerModes({ answers: data?.activity.remarks || [] });
+  const showRemarks = Boolean(data) && (remarkOptions.length > 0 || data.rows.some((r) => r.entry?.activityRemarks?.answers?.length));
   // Date setting of the activity: required (default), optional or hidden (no date column).
   const dateMode = data?.activity.dateMode || 'required';
   const showDate = dateMode !== 'hidden';
@@ -424,6 +441,7 @@ export default function EntriesBulk({ kind }) {
                   <th className="th min-w-[150px]">Jamaat</th>
                   {showDate && <th className="th min-w-[150px]">{cfg.dateLabel}{dateMode === 'required' ? ' *' : ' (optional)'}</th>}
                   <th className="th min-w-[200px]">Answers</th>
+                  {showRemarks && <th className="th min-w-[200px]">Remarks</th>}
                   {textCols.map((t) => (
                     <th key={t.key} className="th min-w-[180px]">{t.label}</th>
                   ))}
@@ -482,6 +500,7 @@ export default function EntriesBulk({ kind }) {
                           </p>
                         )}
                         {r.entry?.hasSubAnswers && <p className="mt-1 text-xs text-slate-500">Sub activity answers kept as they are</p>}
+                        {r.entry?.hasSubRemarks && <p className="mt-1 text-xs text-slate-500">Sub activity remarks kept as they are</p>}
                         {err && (
                           <p className="mt-1.5 flex items-start gap-1 text-xs font-semibold text-rose-700">
                             <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" /> {err}
@@ -513,6 +532,27 @@ export default function EntriesBulk({ kind }) {
                           />
                         )}
                       </td>
+                      {showRemarks && (
+                        <td className="td">
+                          <AnswerSelect
+                            options={remarkOptions}
+                            rules={remarkRules}
+                            value={d.remarks}
+                            disabled={locked}
+                            onChange={(v) => setField(id, 'remarks', v)}
+                            placeholder="Select remarks"
+                          />
+                          <AnswerDetailsInput
+                            compact
+                            disabled={locked}
+                            answers={d.remarks}
+                            modes={remarkModes}
+                            value={d.remarkDetails || {}}
+                            maxDate={cfg.noFuture ? todayInput() : undefined}
+                            onChange={(v) => setField(id, 'remarkDetails', v)}
+                          />
+                        </td>
+                      )}
                       {textCols.map((t) => {
                         const mode = textMode(data.activity, t.key, d.answers);
                         return (
@@ -540,7 +580,7 @@ export default function EntriesBulk({ kind }) {
                 })}
                 {!rows.length && (
                   <tr>
-                    <td colSpan={(showDate ? 5 : 4) + textCols.length} className="td py-8 text-center text-slate-400">{data.rows.length ? 'No Jamaat matches the search' : 'This Jamiat has no active Jamaats'}</td>
+                    <td colSpan={(showDate ? 5 : 4) + (showRemarks ? 1 : 0) + textCols.length} className="td py-8 text-center text-slate-400">{data.rows.length ? 'No Jamaat matches the search' : 'This Jamiat has no active Jamaats'}</td>
                   </tr>
                 )}
               </tbody>

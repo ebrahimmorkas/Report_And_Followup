@@ -141,7 +141,7 @@ const withTitle = (a, answers, rules) => {
  * are tick boxes that can go with any answer. A legacy "Other" (with Description + Issues) is shown only when
  * this entry already had it.
  */
-function AnswerCard({ title, badge, answers, rules = makeRules(), modes = new Map(), removed = new Set(), showOther = false, value, onChange }) {
+function AnswerCard({ title, badge, answers, rules = makeRules(), modes = new Map(), removed = new Set(), showOther = false, value, onChange, maxDate }) {
   const v = { ...empty, ...value };
   const update = (patch) => onChange({ ...v, ...patch });
   const normal = answers.filter((a) => !rules.has(a));
@@ -190,7 +190,7 @@ function AnswerCard({ title, badge, answers, rules = makeRules(), modes = new Ma
           </label>
         </div>
       )}
-      <AnswerDetailsInput answers={v.answers} modes={modes} value={v.details || {}} onChange={(details) => update({ details })} />
+      <AnswerDetailsInput answers={v.answers} modes={modes} value={v.details || {}} onChange={(details) => update({ details })} maxDate={maxDate} />
       {tooMany && (
         <p className="mt-2 text-xs text-amber-700">
           This entry has answers ticked from before that cannot be picked together now. Click an answer to keep it and drop
@@ -219,7 +219,7 @@ const optional = <span className="font-normal text-slate-400">(optional)</span>;
  * Follow-up: a date and / or description box for each ticked answer whose settings show them
  * (set by the Super Admin per answer: required / optional / hidden).
  */
-export function AnswerDetailsInput({ answers, modes, value, onChange, compact = false, disabled = false }) {
+export function AnswerDetailsInput({ answers, modes, value, onChange, compact = false, disabled = false, maxDate }) {
   const shown = answers
     .map((a) => ({ answer: a, ...(modes.get(a) || {}) }))
     .filter((m) => (m.dateMode && m.dateMode !== HIDDEN) || (m.descriptionMode && m.descriptionMode !== HIDDEN));
@@ -238,6 +238,7 @@ export function AnswerDetailsInput({ answers, modes, value, onChange, compact = 
               {hasDate && (
                 <input
                   type="date"
+                  max={maxDate}
                   className="input mt-1 !py-1 text-xs"
                   title={`Date for ${m.answer}${m.dateMode === 'required' ? ' (required)' : ''}`}
                   value={d.date || ''}
@@ -267,6 +268,7 @@ export function AnswerDetailsInput({ answers, modes, value, onChange, compact = 
                 <label className="text-xs text-slate-500">Date {m.dateMode === 'required' ? '*' : optional}</label>
                 <input
                   type="date"
+                  max={maxDate}
                   className="input"
                   value={d.date || ''}
                   required={m.dateMode === 'required'}
@@ -311,14 +313,14 @@ export function activityAnswerDefs(activity, saved = null) {
  * activity has predefined answers, or this entry already has some saved. JCs never see the answer descriptions.
  * @param {{ activity: any, saved?: any, value: object, onChange: (v: object) => void }} props
  */
-export function ActivityAnswersInput({ activity, saved = null, value, onChange, withDetails = false }) {
+export function ActivityAnswersInput({ activity, saved = null, value, onChange, withDetails = false, title = 'Answers', noun = 'answer', maxDate }) {
   const { answers, rules, removed } = activityAnswerDefs(activity, saved);
   if (!answers.length && !saved?.other) return null;
   return (
     <div>
       <div className="mb-2">
-        <div className="text-sm font-medium text-slate-700">Answers</div>
-        <div className="text-xs text-slate-500">Optional. Pick one answer{rules.size ? '; the tick boxes can be added to it' : ''}.</div>
+        <div className="text-sm font-medium text-slate-700">{title}</div>
+        <div className="text-xs text-slate-500">Optional. Pick one {noun}{rules.size ? '; the tick boxes can be added to it' : ''}.</div>
       </div>
       <AnswerCard
         answers={answers}
@@ -328,6 +330,7 @@ export function ActivityAnswersInput({ activity, saved = null, value, onChange, 
         showOther={Boolean(saved?.other)}
         value={value}
         onChange={onChange}
+        maxDate={maxDate}
       />
     </div>
   );
@@ -337,14 +340,15 @@ export function ActivityAnswersInput({ activity, saved = null, value, onChange, 
  * JC input: for each sub activity, pick one answer plus any combinable ones (all optional).
  * @param {{ subActivities: any[], saved?: any[], value: object, onChange: (v: object) => void }} props
  */
-export function SubAnswersInput({ subActivities, saved = [], value, onChange, withDetails = false }) {
-  const defs = definitions(subActivities, saved);
+export function SubAnswersInput({ subActivities, saved = [], value, onChange, withDetails = false, title = 'Sub activities', noun = 'answer', maxDate }) {
+  // Sub activities without any answer (e.g. remarks only on some) are left out, unless this entry has saved ones.
+  const defs = definitions(subActivities, saved).filter((d) => d.answers.length || d.other);
   if (!defs.length) return null;
   return (
     <div>
       <div className="mb-2">
-        <div className="text-sm font-medium text-slate-700">Sub activities</div>
-        <div className="text-xs text-slate-500">Optional. Pick one answer for each; tick boxes can be added to it.</div>
+        <div className="text-sm font-medium text-slate-700">{title}</div>
+        <div className="text-xs text-slate-500">Optional. Pick one {noun} for each; tick boxes can be added to it.</div>
       </div>
       <div className="space-y-3">
         {defs.map((d) => (
@@ -359,6 +363,7 @@ export function SubAnswersInput({ subActivities, saved = [], value, onChange, wi
             showOther={d.other}
             value={value[d.id]}
             onChange={(v) => onChange({ ...value, [d.id]: v })}
+            maxDate={maxDate}
           />
         ))}
       </div>
@@ -404,13 +409,26 @@ function AnswerView({ title, a }) {
   );
 }
 
-/** Read-only view of an entry's activity answers and sub activity answers. */
+/** Read-only view of an entry's activity answers and sub activity answers (and its remarks). */
 export function SubAnswersView({ item }) {
   const main = hasAny(item.activityAnswers) ? item.activityAnswers : null;
   const list = item.subAnswers || [];
-  if (!main && !list.length) return <p className="text-sm text-slate-500">Nothing answered.</p>;
+  const remarks = hasAny(item.activityRemarks) ? item.activityRemarks : null;
+  const subRemarks = item.subRemarks || [];
+  if (!main && !list.length && !remarks && !subRemarks.length) return <p className="text-sm text-slate-500">Nothing answered.</p>;
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
+      {(remarks || subRemarks.length > 0) && (
+        <div className="order-last">
+          <div className="mb-1 text-sm font-semibold text-slate-700">Remarks</div>
+          <div className="space-y-3">
+            {remarks && <AnswerView a={remarks} />}
+            {subRemarks.map((s) => (
+              <AnswerView key={s.subActivity} title={s.name} a={s} />
+            ))}
+          </div>
+        </div>
+      )}
       {main && (
         <div>
           <div className="mb-1 text-sm font-semibold text-slate-700">Answers</div>
@@ -434,11 +452,13 @@ export function SubAnswersView({ item }) {
 /** Small "View answers" link for a table row; opens the answers in a popup. */
 export function SubAnswersLink({ item }) {
   const [open, setOpen] = useState(false);
-  if (!hasAny(item.activityAnswers) && !(item.subAnswers || []).length) return null;
+  const hasAnswers = hasAny(item.activityAnswers) || (item.subAnswers || []).length > 0;
+  const hasRemarks = hasAny(item.activityRemarks) || (item.subRemarks || []).length > 0;
+  if (!hasAnswers && !hasRemarks) return null;
   return (
     <>
       <button type="button" className="mt-1 block text-xs text-brand-600 hover:underline" onClick={() => setOpen(true)}>
-        View answers
+        {hasAnswers ? (hasRemarks ? 'View answers & remarks' : 'View answers') : 'View remarks'}
       </button>
       {open && (
         <Modal title={`Answers: ${item.customActivity || item.activity?.name || ''} – ${item.jamaat?.name || ''}`} onClose={() => setOpen(false)} wide>
@@ -460,5 +480,67 @@ export function answersSummaryText(item) {
   };
   const lines = (item?.activityAnswers?.answers || []).map((a) => line(a, item.activityAnswers.details));
   for (const s of item?.subAnswers || []) for (const a of s.answers || []) lines.push(`${s.name} - ${line(a, s.details)}`);
-  return lines.join('\n');
+  // Remarks of the follow-up (the report's own remarks start empty).
+  const remarks = (item?.activityRemarks?.answers || []).map((a) => `Remark: ${line(a, item.activityRemarks.details)}`);
+  for (const s of item?.subRemarks || []) for (const a of s.answers || []) remarks.push(`Remark: ${s.name} - ${line(a, s.details)}`);
+  return [...lines, ...remarks].join('\n');
 }
+
+/**
+ * The activity seen through its remarks (answers = remarks), so the answer inputs can be reused for remarks.
+ * Remarks always may have their own date / description.
+ */
+export function remarkView(activity) {
+  if (!activity) return null;
+  return {
+    _id: activity._id,
+    name: activity.name,
+    answers: activity.remarks || [],
+    subActivities: (activity.subActivities || []).map((s) => ({
+      _id: s._id,
+      name: s.name,
+      answers: s.remarks?.answers || [],
+      combinable: s.remarks?.combinable || [],
+      combineRules: s.remarks?.combineRules || [],
+      answerModes: s.remarks?.answerModes || [],
+    })),
+  };
+}
+
+/**
+ * JC input for an entry's remarks: the activity's remarks and each sub activity's remarks.
+ * `value` = { main, sub } form state (toActivityAnswerState / toAnswerState shapes).
+ */
+export function RemarksInput({ activity, saved = null, value, onChange, maxDate }) {
+  const view = remarkView(activity);
+  return (
+    <>
+      <ActivityAnswersInput
+        activity={view}
+        saved={saved?.activityRemarks || null}
+        value={value.main}
+        onChange={(main) => onChange({ ...value, main })}
+        withDetails
+        title="Remarks"
+        noun="remark"
+        maxDate={maxDate}
+      />
+      <SubAnswersInput
+        subActivities={view.subActivities}
+        saved={saved?.subRemarks || []}
+        value={value.sub}
+        onChange={(sub) => onChange({ ...value, sub })}
+        withDetails
+        title="Sub activity remarks"
+        noun="remark"
+        maxDate={maxDate}
+      />
+    </>
+  );
+}
+
+/** Saved remarks of an entry -> RemarksInput state. */
+export const toRemarkState = (entry) => ({ main: toActivityAnswerState(entry?.activityRemarks), sub: toAnswerState(entry?.subRemarks) });
+
+/** RemarksInput state -> request body fields. */
+export const toRemarkBody = (v) => ({ activityRemarks: toActivityAnswerBody(v.main), subRemarks: toAnswerBody(v.sub) });

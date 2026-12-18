@@ -1,5 +1,5 @@
 import { isValidId } from './http.js';
-import { formatDate, parseDateOnly } from './dates.js';
+import { formatDate, parseDateOnly, todayString } from './dates.js';
 import { DATE_MODES } from '../models/Activity.js';
 
 /**
@@ -52,31 +52,47 @@ export function readSubActivityDefs(raw) {
     if (name.length > 100) return { error: `Sub activity "${name.slice(0, 30)}…": name is too long (max 100 characters)` };
     if (names.has(lower(name))) return { error: `Sub activity "${name}" is listed twice` };
     names.add(lower(name));
-    if (item.answers !== undefined && !Array.isArray(item.answers)) return { error: `Sub activity "${name}": invalid answers` };
-    const answers = cleanAnswers(item.answers || []);
-    const err = answerError(answers, name);
-    if (err) return { error: err };
-    if (item.combinable !== undefined && !Array.isArray(item.combinable)) return { error: `Sub activity "${name}": invalid combinable answers` };
-    const combinable = combinableOf(answers, item.combinable || []);
-    if (item.combineRules !== undefined && !Array.isArray(item.combineRules)) return { error: `Sub activity "${name}": invalid combine rules` };
-    const combineRules = [];
-    for (const rule of item.combineRules || []) {
-      const answer = combinable.find((a) => lower(a) === lower(clean(rule?.answer)));
-      if (!answer || combineRules.some((r) => r.answer === answer)) continue;
-      if (rule.with !== undefined && !Array.isArray(rule.with)) return { error: `Sub activity "${name}": invalid combine rules` };
-      const others = answers.filter((a) => a !== answer);
-      const withList = combinableOf(others, rule.with || []);
-      // Goes with every other answer: no rule needed (it then also goes with answers added later).
-      if (withList.length < others.length) combineRules.push({ answer, with: withList });
+    const ans = readAnswerGroup(item, `Sub activity "${name}"`, 'answers');
+    if (ans.error) return ans;
+    if (item.remarks !== undefined && item.remarks !== null && (typeof item.remarks !== 'object' || Array.isArray(item.remarks))) {
+      return { error: `Sub activity "${name}": invalid remarks` };
     }
-    if (item.answerModes !== undefined && !Array.isArray(item.answerModes)) return { error: `Sub activity "${name}": invalid answer date / description settings` };
-    const modes = readAnswerModes(item.answerModes || [], answers, `Sub activity "${name}"`);
-    if (modes.error) return modes;
-    const sub = { name, answers, combinable, combineRules, answerModes: modes.list };
+    const rem = readAnswerGroup(item.remarks || {}, `Sub activity "${name}" remarks`, 'remarks');
+    if (rem.error) return rem;
+    const sub = { name, ...ans.group, remarks: rem.group };
     if (item._id && isValidId(item._id)) sub._id = item._id;
     subActivities.push(sub);
   }
   return { subActivities };
+}
+
+/**
+ * One answer list of a sub activity (its answers, or its remarks):
+ * { answers, combinable, combineRules, answerModes } -> { group } or { error }.
+ */
+function readAnswerGroup(item, where, noun) {
+  if (item.answers !== undefined && !Array.isArray(item.answers)) return { error: `${where}: invalid ${noun}` };
+  const answers = cleanAnswers(item.answers || []);
+  if (answers.length > MAX_ANSWERS) return { error: `${where}: at most ${MAX_ANSWERS} ${noun}` };
+  const long = answers.find((a) => a.length > 100);
+  if (long) return { error: `${where}: "${long.slice(0, 30)}…" is too long (max 100 characters)` };
+  if (item.combinable !== undefined && !Array.isArray(item.combinable)) return { error: `${where}: invalid combinable ${noun}` };
+  const combinable = combinableOf(answers, item.combinable || []);
+  if (item.combineRules !== undefined && !Array.isArray(item.combineRules)) return { error: `${where}: invalid combine rules` };
+  const combineRules = [];
+  for (const rule of item.combineRules || []) {
+    const answer = combinable.find((a) => lower(a) === lower(clean(rule?.answer)));
+    if (!answer || combineRules.some((r) => r.answer === answer)) continue;
+    if (rule.with !== undefined && !Array.isArray(rule.with)) return { error: `${where}: invalid combine rules` };
+    const others = answers.filter((a) => a !== answer);
+    const withList = combinableOf(others, rule.with || []);
+    // Goes with every other answer: no rule needed (it then also goes with answers added later).
+    if (withList.length < others.length) combineRules.push({ answer, with: withList });
+  }
+  if (item.answerModes !== undefined && !Array.isArray(item.answerModes)) return { error: `${where}: invalid date / description settings` };
+  const modes = readAnswerModes(item.answerModes || [], answers, where);
+  if (modes.error) return modes;
+  return { group: { answers, combinable, combineRules, answerModes: modes.list } };
 }
 
 // ---------- Follow-up: date and description per ticked answer ----------
@@ -124,7 +140,7 @@ function modesText(m) {
  * Hidden boxes keep what was saved earlier (`saved` details). `relaxed` skips the Required check (Bulk
  * resending sub activity answers it cannot edit). Returns { details } or { error }.
  */
-function readDetails(raw, answers, modes, saved = [], name, relaxed = false) {
+function readDetails(raw, answers, modes, saved = [], name, relaxed = false, noFuture = false) {
   if (raw !== undefined && raw !== null && !Array.isArray(raw)) return { error: `${name}: invalid answer details` };
   const given = new Map((raw || []).map((d) => [lower(clean(d?.answer)), d]));
   const before = new Map((saved || []).map((d) => [lower(d.answer), d]));
@@ -138,6 +154,7 @@ function readDetails(raw, answers, modes, saved = [], name, relaxed = false) {
       const v = item.date;
       date = v === undefined || v === null || v === '' ? null : parseDateOnly(v);
       if (v && !date) return { error: `${name}: invalid date for "${answer}"` };
+      if (date && noFuture && String(v).slice(0, 10) > todayString()) return { error: `${name}: the date for "${answer}" cannot be in the future` };
       if (!date && m.dateMode === 'required' && !relaxed) return { error: `${name}: enter the date for "${answer}"` };
     }
     let description = old?.description || '';
@@ -166,15 +183,22 @@ function markCombinable(text, combinable, withList) {
   return withList ? `${text} (combinable with ${withList.length ? withList.join(', ') : 'none'})` : `${text} (combinable)`;
 }
 
+/** One answer list as text: "Normal, Referred (combinable) [date: Required]". */
+function groupText(g) {
+  const comb = new Set((g.combinable || []).map(lower));
+  const modes = new Map((g.answerModes || []).map((m) => [lower(m.answer), m]));
+  return (g.answers || [])
+    .map((a) => markCombinable(a, comb.has(lower(a)), (g.combineRules || []).find((r) => lower(r.answer) === lower(a))?.with) + modesText(modes.get(lower(a))))
+    .join(', ');
+}
+
 /** "BP check: Normal, High, Referred (combinable with Normal); Sugar: (no answers)" for the audit log. */
 export const subActivityDefsText = (subs = []) =>
   subs
     .map((s) => {
-      const comb = new Set((s.combinable || []).map(lower));
-      const text = (a) => markCombinable(a, comb.has(lower(a)), (s.combineRules || []).find((r) => lower(r.answer) === lower(a))?.with);
-      const modes = new Map((s.answerModes || []).map((m) => [lower(m.answer), m]));
-      const full = (a) => text(a) + modesText(modes.get(lower(a)));
-      return `${s.name}: ${s.answers.length ? s.answers.map(full).join(', ') : '(no answers)'}`;
+      const list = groupText(s);
+      const rem = s.remarks?.answers?.length ? ` | remarks: ${groupText(s.remarks)}` : '';
+      return `${s.name}: ${list || '(no answers)'}${rem}`;
     })
     .join('; ');
 
@@ -277,7 +301,7 @@ export function readSubAnswers(raw, activity, previous = [], options = {}) {
     answers.sort((a, b) => def.answers.indexOf(a) - def.answers.indexOf(b));
     let details = [];
     if (options.details) {
-      const d = readDetails(item.details, answers, def.modes, def.savedDetails, options.label || label(def.name), Boolean(unchanged));
+      const d = readDetails(item.details, answers, def.modes, def.savedDetails, options.label || label(def.name), Boolean(unchanged), Boolean(options.noFuture));
       if (d.error) return d;
       details = d.details;
     }
@@ -387,11 +411,13 @@ export function readActivityAnswers(raw, activity, previous = null, options = {}
   const prev = previous
     ? [{ subActivity: 'activity', name: activity.name, answers: previous.answers || [], other: previous.other, details: previous.details || [] }]
     : [];
+  const title = options.title || 'Activity answers';
   const { subAnswers, error } = readSubAnswers([{ ...raw, subActivity: 'activity' }], { subActivities: [def] }, prev, {
     details: Boolean(options.details),
-    label: 'Activity answers',
+    noFuture: Boolean(options.noFuture),
+    label: title,
   });
-  if (error) return { error: error.replace(`Sub activity "${activity.name}"`, 'Activity answers') };
+  if (error) return { error: error.replace(`Sub activity "${activity.name}"`, title).replace(/\banswer "/, options.title ? 'remark "' : 'answer "') };
   if (!subAnswers.length) return { activityAnswers: null };
   const { answers, other, otherDescription, otherIssues, details } = subAnswers[0];
   return { activityAnswers: { answers, other, otherDescription, otherIssues, details } };
@@ -426,3 +452,65 @@ export function answerDetailsText(entry, sep = '\n') {
   for (const s of entry?.subAnswers || []) for (const d of s.details || []) lines.push(`${s.name} - ${detailLine(d)}`);
   return lines.join(sep);
 }
+
+// ---------- Remarks ----------
+// The Super Admin's predefined remarks (activity and each sub activity), not linked to the answers.
+// Same rules as answers: pick one plus combinable ones, date / description per remark, admin-only descriptions.
+// Stored on entries as activityRemarks / subRemarks, in the same shape as activityAnswers / subAnswers.
+
+/** The activity seen through its remarks: answers = remarks, so the answer readers can be reused. */
+export function remarkView(activity) {
+  if (!activity) return null;
+  return {
+    _id: activity._id,
+    name: activity.name,
+    answers: activity.remarks || [],
+    subActivities: (activity.subActivities || []).map((s) => ({
+      _id: s._id,
+      name: s.name,
+      answers: s.remarks?.answers || [],
+      combinable: s.remarks?.combinable || [],
+      combineRules: s.remarks?.combineRules || [],
+      answerModes: s.remarks?.answerModes || [],
+    })),
+  };
+}
+
+/** Error text of the answer readers, worded for remarks. */
+const remarkError = (e) => e.replace(/^Sub activity "([^"]*)"/, 'Sub activity "$1" remarks').replace(/answer "/g, 'remark "');
+
+/**
+ * Validates a JC's remarks for an entry (listed activities only). Remarks always may have dates /
+ * descriptions; `noFuture` (Report) refuses future dates.
+ * Returns { activityRemarks, subRemarks } or { error }.
+ */
+export function readRemarks(body, activity, existing = null, { noFuture = false, keepUnchanged = false } = {}) {
+  if (!activity) return { activityRemarks: null, subRemarks: [] };
+  const view = remarkView(activity);
+  const main = readActivityAnswers(body.activityRemarks, view, existing?.activityRemarks || null, { details: true, noFuture, title: 'Remarks' });
+  if (main.error) return { error: main.error };
+  const sub = readSubAnswers(body.subRemarks, view, existing?.subRemarks || [], { details: true, noFuture, keepUnchanged });
+  if (sub.error) return { error: remarkError(sub.error) };
+  return { activityRemarks: main.activityAnswers, subRemarks: sub.subAnswers };
+}
+
+/** Picked remarks as text: "Called; Eye: Weak" (audit log). */
+export function remarksText(entry, sep = ' | ') {
+  const parts = [];
+  const main = activityAnswersText(entry?.activityRemarks);
+  if (main) parts.push(main);
+  if (entry?.subRemarks?.length) parts.push(subAnswersText(entry.subRemarks, sep));
+  return parts.join(sep);
+}
+
+/** Excel cell of the picked remarks: the activity's remarks, then one line per sub activity (name in bold). */
+export function remarksRichText(entry) {
+  const main = activityAnswersText(entry?.activityRemarks);
+  const subs = subAnswersRichText(entry?.subRemarks || []);
+  if (!subs) return main;
+  return main ? { richText: [{ text: `${main}\n` }, ...subs.richText] } : subs;
+}
+
+/** Dates / descriptions of the picked remarks, one per line. */
+export const remarkDetailsText = (entry, sep = '\n') =>
+  answerDetailsText({ activityAnswers: entry?.activityRemarks, subAnswers: entry?.subRemarks }, sep);

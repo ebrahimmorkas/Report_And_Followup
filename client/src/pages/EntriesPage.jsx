@@ -216,6 +216,29 @@ function AnswerChips({ item, max = 2 }) {
   );
 }
 
+/**
+ * The remarks picked on the entry, as chips (first few, then "+n"). Sub activity remarks are listed as
+ * "Sub activity: remark".
+ */
+function RemarkChips({ item, max = 2 }) {
+  const list = [
+    ...(item.activityRemarks?.answers || []),
+    ...(item.subRemarks || []).flatMap((s) => (s.answers || []).map((x) => `${s.name}: ${x}`)),
+  ];
+  if (!list.length) return <span className="text-xs text-slate-400">—</span>;
+  return (
+    <div className="flex flex-wrap gap-1" title={list.join('\n')}>
+      {list.slice(0, max).map((x) => (
+        <span key={x} className="badge bg-amber-50 text-amber-800">
+          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+          {x}
+        </span>
+      ))}
+      {list.length > max && <span className="badge bg-slate-100 text-slate-600">+{list.length - max}</span>}
+    </div>
+  );
+}
+
 function Person({ user, at, tone }) {
   if (!user) return <span className="text-xs text-slate-400">—</span>;
   return (
@@ -280,7 +303,11 @@ function EntryDetails({ item, cfg, historyUrl }) {
         </button>
         {history && <HistoryModal url={historyUrl} title="Edit history" onClose={() => setHistory(false)} />}
       </div>
-      {(item.activityAnswers?.answers?.length > 0 || item.activityAnswers?.other || (item.subAnswers || []).length > 0) && (
+      {(item.activityAnswers?.answers?.length > 0 ||
+        item.activityAnswers?.other ||
+        (item.subAnswers || []).length > 0 ||
+        item.activityRemarks?.answers?.length > 0 ||
+        (item.subRemarks || []).length > 0) && (
         <div className="sm:col-span-2 lg:col-span-4">
           <SubAnswersView item={item} />
         </div>
@@ -371,6 +398,12 @@ function EntryList({ items, loading, cfg, kind, layout, isAdmin, showDeleted, so
               <div className="mt-4">
                 <ActivityInfo item={item} compact />
               </div>
+              {(item.activityRemarks?.answers?.length > 0 || (item.subRemarks || []).length > 0) && (
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="text-xs text-slate-500">Remarks:</span>
+                  <RemarkChips item={item} max={2} />
+                </div>
+              )}
               <div className="mt-3 flex items-center gap-2 text-sm text-slate-600">
                 <Calendar className="h-4 w-4 text-slate-400" />
                 {item[cfg.dateField] ? fmtDate(item[cfg.dateField]) : <span className="text-slate-400">No date</span>}
@@ -394,7 +427,7 @@ function EntryList({ items, loading, cfg, kind, layout, isAdmin, showDeleted, so
     );
   }
 
-  const cols = 7 + (showDeleted ? 1 : 0);
+  const cols = 8 + (showDeleted ? 1 : 0);
   return (
     <div className="card overflow-hidden">
       <div className="overflow-x-auto">
@@ -411,6 +444,7 @@ function EntryList({ items, loading, cfg, kind, layout, isAdmin, showDeleted, so
               <th className="th">Activity</th>
               <SortHeader label={dateLabel} sortKey="date" sort={sort} onSort={toggleSort} />
               <th className="th">Answer</th>
+              <th className="th">Remarks</th>
               <th className="th">Created by</th>
               <th className="th">Edited by</th>
               {showDeleted && <th className="th">Deleted by</th>}
@@ -448,6 +482,9 @@ function EntryList({ items, loading, cfg, kind, layout, isAdmin, showDeleted, so
                     </td>
                     <td className="td align-middle">
                       <AnswerChips item={item} />
+                    </td>
+                    <td className="td align-middle">
+                      <RemarkChips item={item} />
                     </td>
                     <td className="td align-middle">
                       <Person user={item.createdBy} at={item.createdAt} />

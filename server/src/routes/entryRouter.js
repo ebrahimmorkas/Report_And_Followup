@@ -10,7 +10,7 @@ import { isValidId } from '../utils/http.js';
 import { parseDateOnly, formatDate, todayString } from '../utils/dates.js';
 import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../models/entryActivity.js';
 import { attachEditedAt, audit, recordHistory } from '../utils/audit.js';
-import { publicAnswers, readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
+import { publicAnswers, readActivityAnswers, readRemarks, readSubAnswers } from '../utils/subActivities.js';
 import { applyTextFieldRules } from '../utils/fieldRules.js';
 import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
 import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
@@ -354,13 +354,28 @@ export function createEntryRouter(cfg) {
     if (sub.error) return { error: sub.error };
     const main = readActivityAnswers(body.activityAnswers, act.listed || null, sameActivity ? existing.activityAnswers : null, { details });
     if (main.error) return { error: main.error };
+    // Remarks (listed activities only; not linked to the answers). Report: remark dates cannot be in the future.
+    const rem = readRemarks(body, act.listed || null, sameActivity ? existing : null, {
+      noFuture: module === 'report',
+      keepUnchanged: Boolean(req.bulkKeepSub),
+    });
+    if (rem.error) return { error: rem.error };
 
     // Text boxes follow the activity's settings and the picked answers (a new activity: its "in place of" one).
     const textError = applyTextFieldRules(data, cfg.textFields, act.listed || act.inPlaceOf, main.activityAnswers?.answers, existing);
     if (textError) return { error: textError };
 
     return {
-      doc: { ...data, ...act.fields, activityAnswers: main.activityAnswers, subAnswers: sub.subAnswers, jamaat: jamaat._id, jamiat: jamaat.jamiat },
+      doc: {
+        ...data,
+        ...act.fields,
+        activityAnswers: main.activityAnswers,
+        subAnswers: sub.subAnswers,
+        activityRemarks: rem.activityRemarks,
+        subRemarks: rem.subRemarks,
+        jamaat: jamaat._id,
+        jamiat: jamaat.jamiat,
+      },
     };
   }
 
@@ -523,7 +538,7 @@ export function createEntryRouter(cfg) {
 
   // ---------- Bulk: one Jamiat + one listed activity, every active Jamaat in one table ----------
   // Only the main answers (one, plus combinable ones), date, text fields (Follow-up: description, issues;
-  // Report: remarks) and extra activities (Report: with dates) are edited here.
+  // Report: notes), remarks and extra activities (Report: with dates) are edited here.
   // A legacy "Other" and sub activity answers already on an entry are kept as they are.
   {
     const BULK_MAX = 1000;
@@ -554,6 +569,8 @@ export function createEntryRouter(cfg) {
       [cfg.dateField]: e[cfg.dateField],
       activityAnswers: e.activityAnswers || null,
       hasSubAnswers: Boolean(e.subAnswers?.length),
+      activityRemarks: e.activityRemarks || null,
+      hasSubRemarks: Boolean(e.subRemarks?.length),
       ...(isReport ? { remarks: e.remarks || '' } : { description: e.description || '', issues: e.issues || '' }),
       extraActivities: (e.extraActivities || []).map((x) => (isReport ? { name: x.name, date: x.date } : { name: x.name })),
     });
@@ -577,10 +594,21 @@ export function createEntryRouter(cfg) {
       });
       res.json({
         jamiat: { _id: jamiat._id, name: jamiat.name },
-        activity: { _id: activity._id, name: activity.name, category: activity.category, answers: publicAnswers(activity.answers), defaultDate: (isReport ? activity.reportDate : activity.followUpDate) || null, dateMode: activity[cfg.dateModeField] || 'required', textFieldRules: activity.textFieldRules || null },
+        activity: { _id: activity._id, name: activity.name, category: activity.category, answers: publicAnswers(activity.answers), remarks: publicAnswers(activity.remarks), defaultDate: (isReport ? activity.reportDate : activity.followUpDate) || null, dateMode: activity[cfg.dateModeField] || 'required', textFieldRules: activity.textFieldRules || null },
         rows,
       });
     });
+
+    /** Sub activity answers / remarks already on an entry, resent unchanged (Bulk cannot edit them). */
+    const keepSub = (list) =>
+      (list || []).map((x) => ({
+        subActivity: String(x.subActivity),
+        answers: x.answers,
+        other: x.other,
+        otherDescription: x.otherDescription,
+        otherIssues: x.otherIssues,
+        details: (x.details || []).map((d) => ({ answer: d.answer, date: d.date ? d.date.toISOString().slice(0, 10) : '', description: d.description })),
+      }));
 
     router.post('/bulk', jcOnly, async (req, res) => {
       const { jamiat: jamiatId, activity: activityId, rows } = req.body || {};
@@ -600,6 +628,10 @@ export function createEntryRouter(cfg) {
         }
         if (row.answers !== undefined && !Array.isArray(row.answers)) {
           fail('Invalid answers');
+          continue;
+        }
+        if (row.remarks !== undefined && !Array.isArray(row.remarks)) {
+          fail('Invalid remarks');
           continue;
         }
         try {
@@ -628,14 +660,10 @@ export function createEntryRouter(cfg) {
               otherDescription: prev?.otherDescription || '',
               otherIssues: prev?.otherIssues || '',
             },
-            subAnswers: (existing?.subAnswers || []).map((x) => ({
-              subActivity: String(x.subActivity),
-              answers: x.answers,
-              other: x.other,
-              otherDescription: x.otherDescription,
-              otherIssues: x.otherIssues,
-              details: (x.details || []).map((d) => ({ answer: d.answer, date: d.date ? d.date.toISOString().slice(0, 10) : '', description: d.description })),
-            })),
+            subAnswers: keepSub(existing?.subAnswers),
+            // Remarks of the activity: edited in Bulk; sub activity remarks are kept as they are.
+            activityRemarks: { answers: row.remarks || [], details: row.remarkDetails },
+            subRemarks: keepSub(existing?.subRemarks),
           };
           const rowReq = Object.create(req);
           rowReq.body = body;

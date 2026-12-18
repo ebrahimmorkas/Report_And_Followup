@@ -9,6 +9,8 @@ import { useResponsiveTables } from '../responsiveTables';
 import { EXPORT_LAYOUTS } from './entryKinds';
 
 const OTHER = '__other__';
+// Remarks use the same download / count endpoints as answers, with this prefix on the value.
+const REMARK = '__remark__:';
 const REFRESH_MS = 20000;
 
 /**
@@ -132,6 +134,7 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
   const options = [
     ...section.answers.map((a, i) => ({ value: a.text, label: a.text, color: seriesColor(i) })),
     ...(hasOther(section) ? [{ value: OTHER, label: 'Other', color: OTHER_COLOR }] : []),
+    ...(section.remarks || []).map((a, i) => ({ value: REMARK + a.text, label: `Remark: ${a.text}`, color: seriesColor(section.answers.length + i) })),
   ];
   const [picked, setPicked] = useState(() => new Set(options.map((o) => o.value)));
   const toggle = (v) =>
@@ -150,7 +153,7 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
       <div className="space-y-3 text-sm">
         <p className="text-slate-600">
           One row per JC with the Jamiats they updated{jamiatName ? ` (only ${jamiatName})` : ''}, <b>Calls done per Jamiat</b>, and how many
-          records ticked each answer you choose. Every record is credited to whoever saved it last; records last saved by a Super Admin are
+          records ticked each answer or remark you choose. Every record is credited to whoever saved it last; records last saved by a Super Admin are
           left out. <b>Total</b> adds up the chosen answer columns.
         </p>
         <div>
@@ -171,7 +174,7 @@ function JcWorkModal({ section, jamiatName, onClose, onDownload }) {
           </p>
         </div>
         <div className="flex items-center justify-between">
-          <span className="font-medium text-slate-800">Answers to include</span>
+          <span className="font-medium text-slate-800">Answers and remarks to include</span>
           <button
             type="button"
             className="text-xs font-medium text-brand-600 hover:underline"
@@ -330,7 +333,7 @@ function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
           <th className="min-w-[11rem] px-3 py-3 text-left font-semibold">Filled</th>
           <th className="px-3 py-3 text-right font-semibold">Not filled</th>
           {answers.map((a) => (
-            <th key={a.text} className="px-3 py-3 text-right font-semibold"><Key color={a.color}>{a.text}</Key></th>
+            <th key={a.value} className="px-3 py-3 text-right font-semibold"><Key color={a.color}>{a.label}</Key></th>
           ))}
           {showOther && <th className="px-5 py-3 text-right font-semibold"><Key color={OTHER_COLOR}>Other</Key></th>}
         </tr>
@@ -358,9 +361,9 @@ function JamiatRows({ rows, answers, showOther, search, onOpen, onOther }) {
             </td>
             <td className={`px-3 py-3 text-right tabular-nums ${r.notFilled ? 'text-slate-700' : 'text-slate-300'}`}>{r.notFilled}</td>
             {answers.map((a) => {
-              const n = r.answerCounts[a.text] ?? 0;
+              const n = (a.remark ? r.remarkCounts : r.answerCounts)?.[a.text] ?? 0;
               return (
-                <td key={a.text} className={`px-3 py-3 text-right tabular-nums ${n ? 'font-medium text-slate-800' : 'text-slate-300'}`}>{n}</td>
+                <td key={a.value} className={`px-3 py-3 text-right tabular-nums ${n ? 'font-medium text-slate-800' : 'text-slate-300'}`}>{n}</td>
               );
             })}
             {showOther && (
@@ -395,7 +398,7 @@ function JamaatRows({ rows, loading, answers, showOther, search, onOther }) {
           <th className="px-5 py-3 text-left font-semibold">Jamaat</th>
           <th className="px-3 py-3 text-left font-semibold">Status</th>
           {answers.map((a) => (
-            <th key={a.text} className="px-3 py-3 text-center font-semibold"><Key color={a.color}>{a.text}</Key></th>
+            <th key={a.value} className="px-3 py-3 text-center font-semibold"><Key color={a.color}>{a.label}</Key></th>
           ))}
           {showOther && <th className="px-5 py-3 text-center font-semibold"><Key color={OTHER_COLOR}>Other</Key></th>}
         </tr>
@@ -423,9 +426,9 @@ function JamaatRows({ rows, loading, answers, showOther, search, onOther }) {
                 )}
               </td>
               {answers.map((a) => (
-                <td key={a.text} className="px-3 py-3 text-center">
-                  {j.answers.includes(a.text) ? (
-                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-white" style={{ background: a.color }} title={`${j.name}: ${a.text}`}>
+                <td key={a.value} className="px-3 py-3 text-center">
+                  {(a.remark ? j.remarks || [] : j.answers).includes(a.text) ? (
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-white" style={{ background: a.color }} title={`${j.name}: ${a.label}`}>
                       <Icon d={['M5 12l5 5 9-11']} className="h-3.5 w-3.5" />
                     </span>
                   ) : (
@@ -556,7 +559,7 @@ function DrillTable({ token, section, answers, updatedAt, onOther }) {
         {/* Legend: identity of the answer columns. */}
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
           {answers.map((a) => (
-            <Key key={a.text} color={a.color}>{a.text}</Key>
+            <Key key={a.value} color={a.color}>{a.label}</Key>
           ))}
           {hasOther(section) && <Key color={OTHER_COLOR}>Other</Key>}
         </div>
@@ -575,7 +578,16 @@ function DrillTable({ token, section, answers, updatedAt, onOther }) {
 }
 
 function Section({ token, updatedAt, section, total, onExport, onNotTicked, onOther, onJcWork }) {
-  const answers = section.answers.map((a, i) => ({ ...a, color: seriesColor(i), count: section.answerCounts[a.text] ?? 0 }));
+  const answers = section.answers.map((a, i) => ({ ...a, value: a.text, label: a.text, color: seriesColor(i), count: section.answerCounts[a.text] ?? 0 }));
+  // Remarks: colors continue after the answers; values carry the remark prefix.
+  const remarks = (section.remarks || []).map((a, i) => ({
+    ...a,
+    value: REMARK + a.text,
+    label: `Remark: ${a.text}`,
+    remark: true,
+    color: seriesColor(section.answers.length + i),
+    count: section.remarkCounts?.[a.text] ?? 0,
+  }));
   return (
     <section className="mt-10">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
@@ -619,7 +631,21 @@ function Section({ token, updatedAt, section, total, onExport, onNotTicked, onOt
         </AnswerCard>
       </div>
 
-      <DrillTable token={token} section={section} answers={answers} updatedAt={updatedAt} onOther={onOther} />
+      {remarks.length > 0 && (
+        <>
+          <h3 className="mt-6 mb-3 text-sm font-bold tracking-wider text-slate-500 uppercase">Remarks</h3>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {remarks.map((a) => (
+              <AnswerCard key={a.value} color={a.color} label={a.text} description={a.description} removed={a.removed} value={a.count} total={total}>
+                <Action icon={DownloadIcon} onClick={() => onExport(a.value, a.label)}>Download</Action>
+                <Action icon={SlashIcon} onClick={() => onNotTicked(a.value)} title={`Jamaats that did not tick remark ${a.text}`}>Not ticked</Action>
+              </AnswerCard>
+            ))}
+          </div>
+        </>
+      )}
+
+      <DrillTable token={token} section={section} answers={[...answers, ...remarks]} updatedAt={updatedAt} onOther={onOther} />
     </section>
   );
 }
@@ -894,7 +920,7 @@ export default function PublicDashboard() {
           />
         ))}
 
-        <footer className="mt-12 text-center text-xs text-slate-400">Counts are Jamaats. One Jamaat can tick more than one answer.</footer>
+        <footer className="mt-12 text-center text-xs text-slate-400">Counts are Jamaats. One Jamaat can tick more than one answer or remark.</footer>
       </main>
 
       {exporting && (

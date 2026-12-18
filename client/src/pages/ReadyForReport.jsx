@@ -14,7 +14,7 @@ import { hasAccess } from '../access';
 import { useLive } from '../live';
 import { usePortal } from '../hooks';
 import NotAvailable, { EmptyState } from '../components/NotAvailable';
-import { ActivityAnswersInput, SubAnswersInput, SubAnswersLink, toActivityAnswerBody, toActivityAnswerState, toAnswerBody, answersSummaryText } from '../components/SubActivities';
+import { ActivityAnswersInput, SubAnswersInput, SubAnswersLink, toActivityAnswerBody, toActivityAnswerState, toAnswerBody, answersSummaryText, RemarksInput, toRemarkBody, toRemarkState } from '../components/SubActivities';
 
 /** Tells the sidebar to refresh its "Ready for Report" count. */
 export const notifyReadyChanged = () => window.dispatchEvent(new Event('ready:changed'));
@@ -39,12 +39,14 @@ function ActivityCell({ item }) {
   );
 }
 
-/** Conducted date, remarks and extra activities for moving one follow-up into Report. */
+/** Conducted date, answers, remarks, notes and extra activities for moving one follow-up into Report. */
 function MoveForm({ item, onSaved, onCancel }) {
   const today = todayInput();
   const [date, setDate] = useState(toInputDate(item.plannedDate));
-  // Remarks start with the follow-up's answers and their dates / descriptions (the JC can change them).
+  // Notes start with the follow-up's answers and remarks with their dates / descriptions (the JC can change them).
   const [remarks, setRemarks] = useState(() => answersSummaryText(item).slice(0, 2000));
+  // The report's own remarks start empty.
+  const [remarkState, setRemarkState] = useState(() => toRemarkState(null));
   // Sub activity answers start empty: the JC answers them for the report.
   const [subState, setSubState] = useState({});
   const [mainState, setMainState] = useState(() => toActivityAnswerState(null));
@@ -55,7 +57,7 @@ function MoveForm({ item, onSaved, onCancel }) {
   // Report date setting of the activity (a new activity follows its "in place of" activity).
   const ruleActivity = item.customActivity ? item.inPlaceOf : item.activity;
   const dateMode = ruleActivity?.reportDateMode || 'required';
-  // Remarks box: the activity's setting and the picked answers (a new activity has no answers).
+  // Notes box: the activity's setting and the picked answers (a new activity has no answers).
   const remarksMode = textMode(ruleActivity, 'remarks', item.customActivity ? [] : mainState.answers);
   const future = dateMode !== 'hidden' && date > today;
   const updateExtra = (i, key, value) => setExtras((list) => list.map((e, idx) => (idx === i ? { ...e, [key]: value } : e)));
@@ -66,7 +68,7 @@ function MoveForm({ item, onSaved, onCancel }) {
     setError('');
     setBusy(true);
     try {
-      await api.post(`/ready-for-report/${item._id}`, { conductedDate: dateMode === 'hidden' ? '' : date, remarks, extraActivities: extras, activityAnswers: toActivityAnswerBody(mainState), subAnswers: toAnswerBody(subState) });
+      await api.post(`/ready-for-report/${item._id}`, { conductedDate: dateMode === 'hidden' ? '' : date, remarks, extraActivities: extras, activityAnswers: toActivityAnswerBody(mainState), subAnswers: toAnswerBody(subState), ...toRemarkBody(remarkState) });
       onSaved();
     } catch (err) {
       setError(err.message);
@@ -108,10 +110,12 @@ function MoveForm({ item, onSaved, onCancel }) {
         <SubAnswersInput subActivities={item.activity.subActivities} value={subState} onChange={setSubState} />
       )}
 
+      {!item.customActivity && item.activity && <RemarksInput activity={item.activity} value={remarkState} onChange={setRemarkState} maxDate={today} />}
+
       {remarksMode !== 'hidden' && (
       <div>
         <label className="label">
-          Remarks
+          Notes
           {remarksMode === 'required' ? ' *' : <span className="font-normal text-slate-400">{modeSuffix(remarksMode)}</span>}
         </label>
         <textarea className="input" rows={3} maxLength={2000} value={remarks} required={remarksMode === 'required'} onChange={(e) => setRemarks(e.target.value)} />

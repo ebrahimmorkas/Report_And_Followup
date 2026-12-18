@@ -1,7 +1,7 @@
 import FollowUp from '../models/FollowUp.js';
 import { createEntryRouter, readExtras } from './entryRouter.js';
 import { entryCategory } from '../models/entryActivity.js';
-import { activityAnswersText, answerDetailsText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
+import { activityAnswersText, answerDetailsText, remarkDetailsText, remarksRichText, remarksText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 
 function readText(body, key, label) {
@@ -43,6 +43,8 @@ export const followUpSnapshot = (d) => ({
   'Activity Answers': activityAnswersText(d.activityAnswers),
   'Sub Activities': subAnswersText(d.subAnswers, ' | '),
   'Answer Details': answerDetailsText(d, ' | '),
+  Remarks: remarksText(d),
+  'Remark Details': remarkDetailsText(d, ' | '),
   'Planned Date': formatDate(d.plannedDate),
   Description: d.description || '',
   Issues: d.issues || '',
@@ -73,6 +75,8 @@ export const followUpConfig = {
     { header: 'Activity Answers', key: 'activityAnswers', width: 35 },
     { header: 'Sub Activities', key: 'subAnswers', width: 45 },
     { header: 'Answer Details', key: 'answerDetails', width: 45 },
+    { header: 'Remarks', key: 'pickedRemarks', width: 40 },
+    { header: 'Remark Details', key: 'remarkDetails', width: 45 },
     { header: 'Description', key: 'description', width: 40 },
     { header: 'Issues', key: 'issues', width: 40 },
     { header: 'Extra Activities', key: 'extras', width: 40 },
@@ -89,6 +93,8 @@ export const followUpConfig = {
     activityAnswers: activityAnswersText(d.activityAnswers),
     subAnswers: subAnswersRichText(d.subAnswers),
     answerDetails: answerDetailsText(d),
+    pickedRemarks: remarksRichText(d),
+    remarkDetails: remarkDetailsText(d),
     date: formatDate(d.plannedDate),
     issues: d.issues,
     description: d.description,

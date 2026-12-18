@@ -37,6 +37,7 @@ router.get('/', async (req, res) => {
   if (req.user.role !== ROLES.SUPER_ADMIN) {
     for (const a of activities) {
       a.answers = publicAnswers(a.answers);
+      a.remarks = publicAnswers(a.remarks);
       delete a.dashboardToken;
       delete a.dashboardEnabled;
     }
@@ -58,6 +59,12 @@ function readBody(body = {}) {
     const { answers, error } = readAnswerDefs(body.answers);
     if (error) return { error };
     data.answers = answers;
+  }
+  // Optional remarks (same rules as answers, not linked to them; left unchanged when not sent).
+  if (body.remarks !== undefined) {
+    const { answers: remarks, error } = readAnswerDefs(body.remarks);
+    if (error) return { error: error.replace(/^Answer/, 'Remark').replace(/answers$/, 'remarks') };
+    data.remarks = remarks;
   }
   // Date setting of the Report / Follow-up date: required, optional or hidden (left unchanged when not sent).
   for (const [key, label] of [['reportDateMode', 'Report date'], ['followUpDateMode', 'Follow-up date']]) {
@@ -102,7 +109,7 @@ const modeText = (m) => ({ optional: 'Optional', hidden: 'Hidden' })[m] || 'Requ
 const snap = (a) => ({
   'Report Date Setting': modeText(a.reportDateMode),
   'Follow-up Date Setting': modeText(a.followUpDateMode),
-  'Text Boxes': textFieldRulesText(a.textFieldRules), Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), 'Sub Activities': subActivityDefsText(a.subActivities), 'Follow-up Date': formatDate(a.followUpDate), 'Report Date': formatDate(a.reportDate) });
+  'Text Boxes': textFieldRulesText(a.textFieldRules), Name: a.name, Category: a.category || '', Report: yesNo(a.showInReport), 'Follow-up': yesNo(a.showInFollowUp), Active: yesNo(a.isActive), Answers: answerDefsText(a.answers), Remarks: answerDefsText(a.remarks), 'Sub Activities': subActivityDefsText(a.subActivities), 'Follow-up Date': formatDate(a.followUpDate), 'Report Date': formatDate(a.reportDate) });
 
 function duplicate(res, e) {
   if (e.code === 11000) return res.status(409).json({ message: 'An activity with this name already exists' });
@@ -197,15 +204,27 @@ const ACTIVITY_COLUMNS = {
   subActivity: ['Sub activity', 'Sub-activity', 'Subactivity'],
   answers: ['Answers', 'Answers (comma-separated)', 'Answer'],
   combinableAnswers: ['Combinable answers', 'Combinable answers (comma-separated)'],
+  activityRemark: ['Activity remark', 'Activity remarks', 'Remark'],
+  remarkDescription: ['Remark description', 'Activity remark description'],
+  remarkCombinable: ['Remark combinable', 'Activity remark combinable'],
+  subRemarks: ['Sub activity remarks', 'Sub activity remarks (comma-separated)'],
+  combinableSubRemarks: ['Combinable remarks', 'Combinable remarks (comma-separated)', 'Combinable sub activity remarks'],
 };
-const OPTIONAL_COLUMNS = ['activityAnswer', 'answerDescription', 'answerCombinable', 'subActivity', 'answers', 'combinableAnswers'];
-const ACTIVITY_HEADERS = ['Name', 'Category', 'Report', 'Follow-up', 'Activity answer', 'Answer description', 'Answer combinable', 'Sub activity', 'Answers (comma-separated)', 'Combinable answers (comma-separated)'];
-const ACTIVITY_WIDTHS = [36, 14, 10, 12, 24, 40, 18, 28, 50, 40];
+const OPTIONAL_COLUMNS = [
+  'activityAnswer', 'answerDescription', 'answerCombinable', 'subActivity', 'answers', 'combinableAnswers',
+  'activityRemark', 'remarkDescription', 'remarkCombinable', 'subRemarks', 'combinableSubRemarks',
+];
+const ACTIVITY_HEADERS = [
+  'Name', 'Category', 'Report', 'Follow-up', 'Activity answer', 'Answer description', 'Answer combinable', 'Sub activity', 'Answers (comma-separated)', 'Combinable answers (comma-separated)',
+  'Activity remark', 'Remark description', 'Remark combinable', 'Sub activity remarks (comma-separated)', 'Combinable remarks (comma-separated)',
+];
+const ACTIVITY_WIDTHS = [36, 14, 10, 12, 24, 40, 18, 28, 50, 40, 24, 40, 18, 50, 40];
 const ACTIVITY_DROPDOWNS = [
   { col: 'B', list: `"${CATEGORIES.join(',')}"`, error: `Choose ${CATEGORIES.join(', ')}` },
   { col: 'C', list: '"Yes,No"', error: 'Choose Yes or No' },
   { col: 'D', list: '"Yes,No"', error: 'Choose Yes or No' },
   { col: 'G', list: '"Yes,No"', error: 'Choose Yes or No' },
+  { col: 'M', list: '"Yes,No"', error: 'Choose Yes or No' },
 ];
 
 /**
@@ -222,7 +241,7 @@ export function buildActivityTemplate() {
       {
         name: 'Example & Instructions',
         widths: ACTIVITY_WIDTHS,
-        boldRows: [1, 3, 15],
+        boldRows: [1, 3, 16],
         rows: [
           ['EXAMPLE (fill your activities in the "Activities" sheet, not here)'],
           [],
@@ -235,6 +254,7 @@ export function buildActivityTemplate() {
           ['Eye Camp', '', '', '', 'Photos sent', 'Photos shared on the group', 'Yes'],
           ['World Diabetes Day', 'Tibb', 'Yes', 'Yes', '', '', '', 'Sugar test', 'Normal, High, Low'],
           ['World Diabetes Day', '', '', '', '', '', '', 'Awareness talk', 'Done, Not done'],
+          ['Eye Camp', '', '', '', '', '', '', 'Eye test', '', '', 'Venue booked', 'Hall confirmed', 'No', 'Doctor arranged, Doctor pending', 'Doctor arranged'],
           [],
           [],
           [],
@@ -248,8 +268,10 @@ export function buildActivityTemplate() {
           ['Answer combinable: Yes = the JC can tick this answer together with other answers. No or empty = normal answer (the JC picks only one normal answer).'],
           ['Sub activity and Answers are optional. Answers of a sub activity are separated by commas.'],
           ['Combinable answers: answers of that sub activity (also listed in Answers) that the JC can tick together with others, separated by commas.'],
+          ['Activity remark: one remark of the activity per row (optional), with Remark description (only for the Super Admin) and Remark combinable (Yes / No). Remarks are separate from answers.'],
+          ['Sub activity remarks: remarks of the Sub activity on that row, separated by commas. Combinable remarks: those of them the JC can tick together with others.'],
           ['For more activity answers or sub activities of the same activity, add more rows with the same Name; Category, Report and Follow-up are needed only on its first row.'],
-          ['If the activity already exists, its new answers / sub activities are added (nothing else changes). An existing activity with nothing new is listed as failed.'],
+          ['If the activity already exists, its new answers / remarks / sub activities are added (nothing else changes). An existing activity with nothing new is listed as failed.'],
           ['Only the first sheet ("Activities") is uploaded. Rows with mistakes are skipped and listed after upload.'],
         ],
       },
@@ -265,21 +287,32 @@ router.get('/bulk/template', adminOnly, async (req, res) => {
  * Adds a sub activity (or its missing answers) to a list. `combinable` marks new answers as combinable
  * (answers already there keep their setting). Returns { list, added } or { error }.
  */
-function mergeSub(list, name, answers, combinable = []) {
-  const next = list.map((s) => ({ ...s, answers: [...s.answers], combinable: [...(s.combinable || [])] }));
+function mergeSub(list, name, answers, combinable = [], remarks = [], remarkCombinable = []) {
+  const next = list.map((s) => ({
+    ...s,
+    answers: [...s.answers],
+    combinable: [...(s.combinable || [])],
+    remarks: { ...(s.remarks || {}), answers: [...(s.remarks?.answers || [])], combinable: [...(s.remarks?.combinable || [])] },
+  }));
   const sub = next.find((s) => s.name.toLowerCase() === name.toLowerCase());
   if (!sub) {
     if (next.length >= MAX_SUB_ACTIVITIES) return { error: `At most ${MAX_SUB_ACTIVITIES} sub activities per activity` };
-    next.push({ name, answers, combinable });
-    return { list: next, added: answers.length ? `sub activity ${name} (${answers.join(', ')})` : `sub activity ${name}` };
+    next.push({ name, answers, combinable, remarks: { answers: remarks, combinable: remarkCombinable } });
+    const parts = [answers.length && answers.join(', '), remarks.length && `remarks: ${remarks.join(', ')}`].filter(Boolean);
+    return { list: next, added: parts.length ? `sub activity ${name} (${parts.join('; ')})` : `sub activity ${name}` };
   }
-  const missing = answers.filter((a) => !sub.answers.some((x) => x.toLowerCase() === a.toLowerCase()));
-  if (!missing.length) return { list: next, added: '' };
+  const has = (list2, a) => list2.some((x) => x.toLowerCase() === a.toLowerCase());
+  const missing = answers.filter((a) => !has(sub.answers, a));
+  const missingRemarks = remarks.filter((a) => !has(sub.remarks.answers, a));
+  if (!missing.length && !missingRemarks.length) return { list: next, added: '' };
   sub.answers.push(...missing);
   sub.combinable.push(...combinableOf(missing, combinable));
-  const err = answerError(sub.answers, sub.name);
+  sub.remarks.answers.push(...missingRemarks);
+  sub.remarks.combinable.push(...combinableOf(missingRemarks, remarkCombinable));
+  const err = answerError(sub.answers, sub.name) || (sub.remarks.answers.length > MAX_ANSWERS && `Sub activity "${sub.name}": at most ${MAX_ANSWERS} remarks`);
   if (err) return { error: err };
-  return { list: next, added: `answers ${missing.join(', ')} to ${sub.name}` };
+  const parts = [missing.length && `answers ${missing.join(', ')}`, missingRemarks.length && `remarks ${missingRemarks.join(', ')}`].filter(Boolean);
+  return { list: next, added: `${parts.join(' and ')} to ${sub.name}` };
 }
 
 /** Adds one answer of the activity itself. Returns { list, added } or { error }. */
@@ -315,9 +348,26 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     if (!answerText && answerCombinable) { fail('Answer combinable is given but Activity answer is missing'); continue; }
     if (answerDescription.length > 2000) { fail('Answer description is too long (max 2000 characters)'); continue; }
 
+    // Remark of the activity itself (one per row), like the activity answer.
+    const remarkText = values.activityRemark.replace(/\s+/g, ' ').trim();
+    const remarkDescription = values.remarkDescription.trim();
+    if (!remarkText && remarkDescription) { fail('Remark description is given but Activity remark is missing'); continue; }
+    if (remarkText.length > 100) { fail('Activity remark is too long (max 100 characters)'); continue; }
+    const remarkCombinable = values.remarkCombinable ? yesNoCell(values.remarkCombinable) : false;
+    if (remarkCombinable === null) { fail('Remark combinable must be Yes or No'); continue; }
+    if (!remarkText && remarkCombinable) { fail('Remark combinable is given but Activity remark is missing'); continue; }
+    if (remarkDescription.length > 2000) { fail('Remark description is too long (max 2000 characters)'); continue; }
+
     const subName = values.subActivity.replace(/\s+/g, ' ').trim();
     const answers = cleanAnswers(values.answers.split(','));
     if (!subName && values.answers) { fail('Answers are given but Sub activity is missing'); continue; }
+    const subRemarks = cleanAnswers(values.subRemarks.split(','));
+    if (!subName && values.subRemarks) { fail('Sub activity remarks are given but Sub activity is missing'); continue; }
+    const combinableRemarkList = cleanAnswers(values.combinableSubRemarks.split(','));
+    const remarkNotListed = combinableRemarkList.filter((c) => !subRemarks.some((a) => a.toLowerCase() === c.toLowerCase()));
+    if (remarkNotListed.length) { fail(`Combinable remarks must also be in Sub activity remarks: ${remarkNotListed.join(', ')}`); continue; }
+    const subRemarkCombinable = combinableOf(subRemarks, combinableRemarkList);
+    if (subRemarks.length > MAX_ANSWERS || subRemarks.some((r) => r.length > 100)) { fail(`Sub activity remarks: at most ${MAX_ANSWERS}, each up to 100 characters`); continue; }
     const combinableList = cleanAnswers(values.combinableAnswers.split(','));
     const notListed = combinableList.filter((c) => !answers.some((a) => a.toLowerCase() === c.toLowerCase()));
     if (notListed.length) { fail(`Combinable answers must also be in Answers: ${notListed.join(', ')}`); continue; }
@@ -325,22 +375,24 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
     if (subName.length > 100) { fail('Sub activity name is too long (max 100 characters)'); continue; }
     const ansErr = subName && answerError(answers, subName);
     if (ansErr) { fail(ansErr); continue; }
-    const result = { name, subActivity: subName, answers: answers.join(', '), activityAnswer: answerText };
+    const result = { name, subActivity: subName, answers: answers.join(', '), activityAnswer: answerText, activityRemark: remarkText, subRemarks: subRemarks.join(', ') };
 
     const current = byName.get(key);
     if (current) {
       // Existing activity (in the database, or created by an earlier row of this file): add what is new.
-      if (!subName && !answerText) { fail(seen.has(key) ? `Same activity as row ${seen.get(key)}` : 'This activity already exists'); continue; }
+      if (!subName && !answerText && !remarkText) { fail(seen.has(key) ? `Same activity as row ${seen.get(key)}` : 'This activity already exists'); continue; }
       const ans = answerText ? mergeAnswer(current.answers || [], answerText, answerDescription, answerCombinable) : { list: current.answers || [], added: '' };
       if (ans.error) { fail(ans.error); continue; }
-      const sub = subName ? mergeSub(current.subActivities || [], subName, answers, combinable) : { list: current.subActivities || [], added: '' };
+      const rem = remarkText ? mergeAnswer(current.remarks || [], remarkText, remarkDescription, remarkCombinable) : { list: current.remarks || [], added: '' };
+      if (rem.error) { fail(rem.error.replace('answers', 'remarks')); continue; }
+      const sub = subName ? mergeSub(current.subActivities || [], subName, answers, combinable, subRemarks, subRemarkCombinable) : { list: current.subActivities || [], added: '' };
       if (sub.error) { fail(sub.error); continue; }
-      const added = [ans.added, sub.added].filter(Boolean).join(' and ');
-      if (!added) { fail('These answers / sub activity already exist (nothing added)'); continue; }
+      const added = [ans.added, rem.added.replace(/^answer /, 'remark '), sub.added].filter(Boolean).join(' and ');
+      if (!added) { fail('These answers / remarks / sub activity already exist (nothing added)'); continue; }
       try {
         const activity = await Activity.findByIdAndUpdate(
           current._id,
-          { answers: ans.list, subActivities: sub.list },
+          { answers: ans.list, remarks: rem.list, subActivities: sub.list },
           { new: true, runValidators: true }
         ).lean();
         await audit(req, {
@@ -375,7 +427,8 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
         showInReport,
         showInFollowUp,
         answers: answerText ? [{ text: answerText, description: answerDescription, combinable: answerCombinable }] : [],
-        subActivities: subName ? [{ name: subName, answers, combinable }] : [],
+        remarks: remarkText ? [{ text: remarkText, description: remarkDescription, combinable: remarkCombinable }] : [],
+        subActivities: subName ? [{ name: subName, answers, combinable, remarks: { answers: subRemarks, combinable: subRemarkCombinable } }] : [],
       });
       byName.set(key, activity.toObject());
       seen.set(key, rowNumber);
@@ -391,7 +444,10 @@ router.post('/bulk', adminOnly, rawExcel, async (req, res) => {
         sheetName: 'Activities',
         headers: [...ACTIVITY_HEADERS, 'Error'],
         widths: [...ACTIVITY_WIDTHS, 50],
-        rows: failed.map((f) => [f.name, f.category, f.report, f.followUp, f.activityAnswer, f.answerDescription, f.answerCombinable, f.subActivity, f.answers, f.combinableAnswers, `Row ${f.row}: ${f.reason}`]),
+        rows: failed.map((f) => [
+          f.name, f.category, f.report, f.followUp, f.activityAnswer, f.answerDescription, f.answerCombinable, f.subActivity, f.answers, f.combinableAnswers,
+          f.activityRemark, f.remarkDescription, f.remarkCombinable, f.subRemarks, f.combinableSubRemarks, `Row ${f.row}: ${f.reason}`,
+        ]),
         validations: ACTIVITY_DROPDOWNS,
       })).toString('base64')
     : null;

@@ -9,20 +9,40 @@ import Modal from '../../components/Modal';
 import BulkUpload from '../../components/BulkUpload';
 import { CATEGORIES, CATEGORY_STYLE } from '../../categories';
 import { useLive } from '../../live';
+import { moveItem, ReorderButtons, useDragSort } from '../../components/Reorder';
 
 let nextKey = 1;
+
+/** Editor state of one answer list of a sub activity (its answers, or its remarks). */
+const newGroup = (g = {}) => ({
+  answers: [...(g.answers || [])],
+  combinable: [...(g.combinable || [])],
+  // Combinable answer -> answers it goes with (missing = goes with all, also answers added later).
+  combineRules: Object.fromEntries((g.combineRules || []).map((r) => [r.answer, [...(r.with || [])]])),
+  // answer -> { dateMode, descriptionMode } (missing = both hidden).
+  answerModes: Object.fromEntries((g.answerModes || []).map((m) => [m.answer, { dateMode: m.dateMode, descriptionMode: m.descriptionMode }])),
+  draft: '',
+  draftCombinable: false,
+});
+
+/** Group editor state -> request body (an answer typed but not yet added is included too). */
+function groupBody(g) {
+  const draft = g.draft.trim().replace(/\s+/g, ' ');
+  const extra = draft && !g.answers.some((x) => x.toLowerCase() === draft.toLowerCase());
+  return {
+    answers: extra ? [...g.answers, draft] : g.answers,
+    combinable: extra && g.draftCombinable ? [...g.combinable, draft] : g.combinable,
+    combineRules: Object.entries(g.combineRules).map(([answer, w]) => ({ answer, with: w })),
+    answerModes: Object.entries(g.answerModes).map(([answer, m]) => ({ answer, ...m })),
+  };
+}
+
 const newSub = (s = {}) => ({
   key: nextKey++,
   _id: s._id,
   name: s.name || '',
-  answers: [...(s.answers || [])],
-  combinable: [...(s.combinable || [])],
-  // Combinable answer -> answers it goes with (missing = goes with all, also answers added later).
-  combineRules: Object.fromEntries((s.combineRules || []).map((r) => [r.answer, [...(r.with || [])]])),
-  // Follow-up: answer -> { dateMode, descriptionMode } (missing = both hidden).
-  answerModes: Object.fromEntries((s.answerModes || []).map((m) => [m.answer, { dateMode: m.dateMode, descriptionMode: m.descriptionMode }])),
-  draft: '',
-  draftCombinable: false,
+  ...newGroup(s),
+  remarks: newGroup(s.remarks),
 });
 
 const COMBINABLE_HINT = 'Can be picked together with other answers';
@@ -58,37 +78,108 @@ function CombineWith({ label, others, value, onChange }) {
 }
 
 /**
- * Optional sub activities, each with its own answers. The JC picks one answer; answers marked "combinable"
- * can also be ticked alongside it.
+ * One answer list of a sub activity (its answers or its remarks): badges that can be reordered, marked
+ * combinable or removed, "can be picked with" limits, and a box to add more.
+ * `group` = newGroup() state; `onPatch(patch)` changes it.
  */
-function SubActivityEditor({ list, onChange }) {
-  const update = (key, patch) => onChange(list.map((s) => (s.key === key ? { ...s, ...patch } : s)));
-  const addAnswer = (s) => {
-    const a = s.draft.trim().replace(/\s+/g, ' ');
+function SubGroupEditor({ group: g, onPatch, noun }) {
+  const add = () => {
+    const a = g.draft.trim().replace(/\s+/g, ' ');
     if (!a) return;
-    const dup = s.answers.some((x) => x.toLowerCase() === a.toLowerCase());
-    update(s.key, {
-      answers: dup ? s.answers : [...s.answers, a],
-      combinable: !dup && s.draftCombinable ? [...s.combinable, a] : s.combinable,
+    const dup = g.answers.some((x) => x.toLowerCase() === a.toLowerCase());
+    onPatch({
+      answers: dup ? g.answers : [...g.answers, a],
+      combinable: !dup && g.draftCombinable ? [...g.combinable, a] : g.combinable,
       draft: '',
       draftCombinable: false,
     });
   };
-  const toggleCombinable = (s, a) => {
-    const on = !s.combinable.includes(a);
-    const { [a]: _, ...rules } = s.combineRules;
-    update(s.key, { combinable: on ? [...s.combinable, a] : s.combinable.filter((x) => x !== a), combineRules: rules });
+  const toggleCombinable = (a) => {
+    const on = !g.combinable.includes(a);
+    const { [a]: _, ...rules } = g.combineRules;
+    onPatch({ combinable: on ? [...g.combinable, a] : g.combinable.filter((x) => x !== a), combineRules: rules });
   };
-  const removeAnswer = (s, a) => {
-    const { [a]: _, ...rules } = s.combineRules;
+  const remove = (a) => {
+    const { [a]: _, ...rules } = g.combineRules;
     for (const k of Object.keys(rules)) rules[k] = rules[k].filter((x) => x !== a);
-    const { [a]: __, ...modes } = s.answerModes;
-    update(s.key, { answers: s.answers.filter((x) => x !== a), combinable: s.combinable.filter((x) => x !== a), combineRules: rules, answerModes: modes });
+    const { [a]: __, ...modes } = g.answerModes;
+    onPatch({ answers: g.answers.filter((x) => x !== a), combinable: g.combinable.filter((x) => x !== a), combineRules: rules, answerModes: modes });
   };
-  const setRule = (s, a, list) => {
-    const { [a]: _, ...rules } = s.combineRules;
-    update(s.key, { combineRules: list === null ? rules : { ...rules, [a]: list } });
+  const setRule = (a, list) => {
+    const { [a]: _, ...rules } = g.combineRules;
+    onPatch({ combineRules: list === null ? rules : { ...rules, [a]: list } });
   };
+  return (
+    <>
+      <SubAnswerBadges
+        answers={g.answers}
+        onReorder={(answers) => onPatch({ answers })}
+        render={(a, i, handle) => {
+          const comb = g.combinable.includes(a);
+          return (
+            <span className={`badge flex items-center gap-1.5 ${comb ? 'bg-emerald-50 text-emerald-700' : noun === 'remark' ? 'bg-amber-50 text-amber-800' : 'bg-brand-50 text-brand-700'}`}>
+              {handle}
+              {a}
+              <label className="flex cursor-pointer items-center gap-1 border-l border-slate-300 pl-1.5 font-normal opacity-80" title={COMBINABLE_HINT}>
+                <input type="checkbox" className="h-3 w-3" checked={comb} onChange={() => toggleCombinable(a)} />
+                Combinable
+              </label>
+              <button type="button" className="opacity-60 hover:text-red-600 hover:opacity-100" aria-label={`Remove ${a}`} onClick={() => remove(a)}>
+                ✕
+              </button>
+            </span>
+          );
+        }}
+      />
+      {g.combinable.length > 0 && (
+        <div className="mt-2 space-y-1">
+          {g.answers
+            .filter((a) => g.combinable.includes(a))
+            .map((a) => (
+              <CombineWith
+                key={a}
+                label={a}
+                others={g.answers.filter((x) => x !== a).map((x) => ({ id: x, label: x }))}
+                value={g.combineRules[a] ?? null}
+                onChange={(v) => setRule(a, v)}
+              />
+            ))}
+        </div>
+      )}
+      <div className="mt-2 flex gap-2">
+        <input
+          className="input"
+          placeholder={`Type a ${noun} and press Enter`}
+          maxLength={100}
+          value={g.draft}
+          onChange={(e) => onPatch({ draft: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <label className="flex items-center gap-1.5 whitespace-nowrap text-sm text-slate-600" title={COMBINABLE_HINT}>
+          <input type="checkbox" checked={g.draftCombinable} onChange={(e) => onPatch({ draftCombinable: e.target.checked })} />
+          Combinable
+        </label>
+        <button type="button" className="btn-secondary whitespace-nowrap" onClick={add}>
+          Add {noun}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Optional sub activities, each with its own answers and its own remarks. The JC picks one of each list;
+ * ones marked "combinable" can also be ticked alongside it.
+ */
+function SubActivityEditor({ list, onChange }) {
+  const drag = useDragSort(list, onChange);
+  const moveSub = (from, to) => onChange(moveItem(list, from, to));
+  const update = (key, patch) => onChange(list.map((s) => (s.key === key ? { ...s, ...patch } : s)));
 
   return (
     <div>
@@ -96,7 +187,8 @@ function SubActivityEditor({ list, onChange }) {
         <div>
           <div className="text-sm font-medium text-slate-700">Sub activities (optional)</div>
           <div className="text-xs text-slate-500">
-            JCs pick one answer for each. Tick “Combinable” on an answer that can be picked together with other answers.
+            Each sub activity has its own answers and remarks; JCs pick one of each. Tick “Combinable” on one that can be
+            picked together with others. Drag the grip or use the arrows to change the order; JCs see this order.
           </div>
         </div>
         <button type="button" className="btn-secondary whitespace-nowrap" onClick={() => onChange([...list, newSub()])}>
@@ -105,9 +197,10 @@ function SubActivityEditor({ list, onChange }) {
       </div>
       {list.length === 0 && <div className="rounded-md border border-dashed border-slate-300 p-3 text-center text-xs text-slate-400">None added</div>}
       <div className="space-y-3">
-        {list.map((s) => (
-          <div key={s.key} className="rounded-md border border-slate-200 p-3">
-            <div className="flex gap-2">
+        {list.map((s, i) => (
+          <div key={s.key} className={`rounded-md border border-slate-200 p-3 ${drag.rowClass(i)}`} {...drag.rowProps(i)}>
+            <div className="flex items-center gap-2">
+              <ReorderButtons index={i} count={list.length} onMove={moveSub} handleProps={drag.handleProps(i)} label="sub activity" />
               <input
                 className="input"
                 placeholder="Sub activity name, e.g. Eye test"
@@ -120,74 +213,34 @@ function SubActivityEditor({ list, onChange }) {
                 type="button"
                 className="btn-secondary text-red-600"
                 aria-label="Remove sub activity"
-                title="Remove (entries that already used it keep their answers)"
+                title="Remove (entries that already used it keep their answers and remarks)"
                 onClick={() => onChange(list.filter((x) => x.key !== s.key))}
               >
                 ✕
               </button>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-1">
-              {s.answers.map((a) => {
-                const comb = s.combinable.includes(a);
-                return (
-                  <span key={a} className={`badge flex items-center gap-1.5 ${comb ? 'bg-emerald-50 text-emerald-700' : 'bg-brand-50 text-brand-700'}`}>
-                    {a}
-                    <label className="flex cursor-pointer items-center gap-1 border-l border-slate-300 pl-1.5 font-normal opacity-80" title={COMBINABLE_HINT}>
-                      <input type="checkbox" className="h-3 w-3" checked={comb} onChange={() => toggleCombinable(s, a)} />
-                      Combinable
-                    </label>
-                    <button
-                      type="button"
-                      className="opacity-60 hover:text-red-600 hover:opacity-100"
-                      aria-label={`Remove ${a}`}
-                      onClick={() => removeAnswer(s, a)}
-                    >
-                      ✕
-                    </button>
-                  </span>
-                );
-              })}
-            </div>
-            {s.combinable.length > 0 && (
-              <div className="mt-2 space-y-1">
-                {s.answers
-                  .filter((a) => s.combinable.includes(a))
-                  .map((a) => (
-                    <CombineWith
-                      key={a}
-                      label={a}
-                      others={s.answers.filter((x) => x !== a).map((x) => ({ id: x, label: x }))}
-                      value={s.combineRules[a] ?? null}
-                      onChange={(v) => setRule(s, a, v)}
-                    />
-                  ))}
-              </div>
-            )}
-            <div className="mt-2 flex gap-2">
-              <input
-                className="input"
-                placeholder="Type an answer and press Enter"
-                maxLength={100}
-                value={s.draft}
-                onChange={(e) => update(s.key, { draft: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addAnswer(s);
-                  }
-                }}
-              />
-              <label className="flex items-center gap-1.5 whitespace-nowrap text-sm text-slate-600" title={COMBINABLE_HINT}>
-                <input type="checkbox" checked={s.draftCombinable} onChange={(e) => update(s.key, { draftCombinable: e.target.checked })} />
-                Combinable
-              </label>
-              <button type="button" className="btn-secondary whitespace-nowrap" onClick={() => addAnswer(s)}>
-                Add answer
-              </button>
-            </div>
+            <div className="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Answers</div>
+            <SubGroupEditor group={s} noun="answer" onPatch={(patch) => update(s.key, patch)} />
+            <div className="mt-3 border-t border-slate-100 pt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Remarks</div>
+            <SubGroupEditor group={s.remarks} noun="remark" onPatch={(patch) => update(s.key, { remarks: { ...s.remarks, ...patch } })} />
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** A sub activity's answers as badges that can be dragged (or moved with ◀ ▶) into a new order. */
+function SubAnswerBadges({ answers, onReorder, render }) {
+  const drag = useDragSort(answers, onReorder);
+  const move = (from, to) => onReorder(moveItem(answers, from, to));
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1">
+      {answers.map((a, i) => (
+        <span key={a} className={drag.rowClass(i)} {...drag.rowProps(i)}>
+          {render(a, i, answers.length > 1 && <ReorderButtons horizontal index={i} count={answers.length} onMove={move} handleProps={drag.handleProps(i)} label={a} />)}
+        </span>
+      ))}
     </div>
   );
 }
@@ -229,7 +282,9 @@ const answerBody = (rows) =>
   }));
 
 /** Optional answers of the activity itself. Descriptions are seen only by the Super Admin, never by JCs. */
-function AnswerEditor({ list, onChange }) {
+function AnswerEditor({ list, onChange, noun = 'answer', title = 'Answers (optional)', placeholder = 'Answer, e.g. Conducted' }) {
+  const drag = useDragSort(list, onChange);
+  const move = (from, to) => onChange(moveItem(list, from, to));
   const update = (key, patch) => onChange(list.map((a) => (a.key === key ? { ...a, ...patch } : a)));
   // Answer row whose text box should get the cursor (after Enter or "+ Add answer").
   const [focusKey, setFocusKey] = useState(null);
@@ -263,28 +318,33 @@ function AnswerEditor({ list, onChange }) {
     <div>
       <div className="mb-2 flex items-center justify-between">
         <div>
-          <div className="text-sm font-medium text-slate-700">Answers (optional)</div>
+          <div className="text-sm font-medium text-slate-700">{title}</div>
           <div className="text-xs text-slate-500">
-            JCs pick one answer. Tick “Combinable” on an answer that can be picked together with other answers. The
-            description is only for you; JCs do not see it.
+            JCs pick one {noun} and see them in this order (drag the grip or use the arrows to change it).
+            Tick “Combinable” on one that can be picked together with others. The description is only for you; JCs do
+            not see it.
+            {noun === 'remark' && ' Remarks are separate from the answers.'}
           </div>
         </div>
         <button type="button" className="btn-secondary whitespace-nowrap" onClick={() => addAfter(null)}>
-          + Add answer
+          + Add {noun}
         </button>
       </div>
       {list.length === 0 && <div className="rounded-md border border-dashed border-slate-300 p-3 text-center text-xs text-slate-400">None added</div>}
       <div className="space-y-2">
-        {list.map((a) => (
-          <div key={a.key} className="space-y-1">
+        {list.map((a, i) => (
+          <div key={a.key} className={`space-y-1 ${drag.rowClass(i)}`} {...drag.rowProps(i)}>
             <div className="flex items-start gap-2">
+              <span className="mt-2">
+                <ReorderButtons index={i} count={list.length} onMove={move} handleProps={drag.handleProps(i)} label={noun} />
+              </span>
               <input
                 ref={(el) => {
                   if (el) inputs.current[a.key] = el;
                   else delete inputs.current[a.key];
                 }}
                 className="input sm:max-w-xs"
-                placeholder="Answer, e.g. Conducted"
+                placeholder={placeholder}
                 maxLength={100}
                 value={a.text}
                 onChange={(e) => update(a.key, { text: e.target.value })}
@@ -308,7 +368,7 @@ function AnswerEditor({ list, onChange }) {
               <button
                 type="button"
                 className="btn-secondary text-red-600"
-                aria-label="Remove answer"
+                aria-label={`Remove ${noun}`}
                 title="Remove (entries that already used it keep it)"
                 onClick={() =>
                   onChange(
@@ -359,7 +419,7 @@ function DateModeSelect({ id, value, onChange }) {
 const TEXT_BOXES = [
   { key: 'description', label: 'Description', tab: 'showInFollowUp' },
   { key: 'issues', label: 'Issues', tab: 'showInFollowUp' },
-  { key: 'remarks', label: 'Remarks', tab: 'showInReport' },
+  { key: 'remarks', label: 'Notes', tab: 'showInReport' },
 ];
 const MODE_LABEL = { required: 'Required', optional: 'Optional', hidden: 'Hidden' };
 
@@ -483,26 +543,33 @@ function AnswerModeRow({ label, value = HIDDEN_PAIR, onChange }) {
 }
 
 /**
- * Follow-up only: for each answer (the activity's and its sub activities'), whether the JC gets a date box
- * and a description box for it when the answer is ticked. Hidden by default.
+ * For each answer (or remark: group 'remarks') of the activity and its sub activities, whether the JC gets
+ * a date box and a description box for it when it is ticked. Hidden by default.
+ * Answers: Follow-up only. Remarks: Follow-up and Report.
  */
-function AnswerDetailRules({ answers, subs, onAnswers, onSubs }) {
+function AnswerDetailRules({ answers, subs, onAnswers, onSubs, group = null, title, noun = 'answer' }) {
   const named = answers.filter((a) => a.text.trim());
-  const subList = subs.filter((s) => s.answers.length);
+  const g = (s) => (group ? s[group] : s);
+  const setModes = (s, a, v) => {
+    const cur = g(s);
+    const next = { ...cur, answerModes: { ...cur.answerModes, [a]: v } };
+    return group ? { ...s, [group]: next } : { ...s, ...next };
+  };
+  const subList = subs.filter((s) => g(s).answers.length);
   if (!named.length && !subList.length) return null;
   return (
     <div>
       <div className="mb-2">
-        <div className="text-sm font-medium text-slate-700">Date and description for each answer (Follow-up)</div>
+        <div className="text-sm font-medium text-slate-700">{title}</div>
         <div className="text-xs text-slate-500">
-          When the JC ticks an answer, they can get its own date box and description box. Hidden = no box for that answer
-          (anything already saved for it is kept).
+          When the JC ticks a{noun === 'answer' ? 'n' : ''} {noun}, they can get its own date box and description box. Hidden = no box
+          for that {noun} (anything already saved for it is kept).
         </div>
       </div>
       <div className="space-y-3">
         {named.length > 0 && (
           <div className="space-y-1.5 rounded-md border border-slate-200 p-3">
-            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Activity answers</div>
+            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Activity {noun}s</div>
             {named.map((a) => (
               <AnswerModeRow
                 key={a.key}
@@ -516,12 +583,12 @@ function AnswerDetailRules({ answers, subs, onAnswers, onSubs }) {
         {subList.map((s) => (
           <div key={s.key} className="space-y-1.5 rounded-md border border-slate-200 p-3">
             <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{s.name.trim() || 'Sub activity'}</div>
-            {s.answers.map((a) => (
+            {g(s).answers.map((a) => (
               <AnswerModeRow
                 key={a}
                 label={a}
-                value={s.answerModes[a]}
-                onChange={(v) => onSubs(subs.map((x) => (x.key === s.key ? { ...x, answerModes: { ...x.answerModes, [a]: v } } : x)))}
+                value={g(s).answerModes[a]}
+                onChange={(v) => onSubs(subs.map((x) => (x.key === s.key ? setModes(x, a, v) : x)))}
               />
             ))}
           </div>
@@ -549,6 +616,8 @@ function ActivityForm({ initial, onSaved, onCancel }) {
     return { rows, textRules: textRulesState(initial?.textFieldRules, rows) };
   });
   const [answers, setAnswers] = useState(start.rows);
+  // Predefined remarks of the activity (same editor as answers; not linked to them).
+  const [remarks, setRemarks] = useState(() => answerRows(initial?.remarks || []));
   const [textRules, setTextRules] = useState(start.textRules);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -560,18 +629,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
     if (!form.category) return setError('Select a category');
     if (!form.showInReport && !form.showInFollowUp) return setError('Select Report, Follow-up, or both');
     // An answer typed but not yet added is included too.
-    const subActivities = subs.map((s) => {
-      const draft = s.draft.trim();
-      const extra = draft && !s.answers.some((x) => x.toLowerCase() === draft.toLowerCase());
-      return {
-        _id: s._id,
-        name: s.name,
-        answers: extra ? [...s.answers, draft] : s.answers,
-        combinable: extra && s.draftCombinable ? [...s.combinable, draft] : s.combinable,
-        combineRules: Object.entries(s.combineRules).map(([answer, w]) => ({ answer, with: w })),
-        answerModes: Object.entries(s.answerModes).map(([answer, m]) => ({ answer, ...m })),
-      };
-    });
+    const subActivities = subs.map((s) => ({ _id: s._id, name: s.name, ...groupBody(s), remarks: groupBody(s.remarks) }));
     setBusy(true);
     try {
       const body = {
@@ -579,6 +637,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
         followUpDate: form.showInFollowUp && form.followUpDateMode !== 'hidden' ? form.followUpDate : '',
         reportDate: form.showInReport && form.reportDateMode !== 'hidden' ? form.reportDate : '',
         answers: answerBody(answers),
+        remarks: answerBody(remarks),
         textFieldRules: textRulesBody(textRules, answers),
         subActivities,
       };
@@ -661,7 +720,19 @@ function ActivityForm({ initial, onSaved, onCancel }) {
       <AnswerEditor list={answers} onChange={setAnswers} />
       <TextBoxRules form={form} answers={answers} value={textRules} onChange={setTextRules} />
       <SubActivityEditor list={subs} onChange={setSubs} />
-      {form.showInFollowUp && <AnswerDetailRules answers={answers} subs={subs} onAnswers={setAnswers} onSubs={setSubs} />}
+      {form.showInFollowUp && (
+        <AnswerDetailRules answers={answers} subs={subs} onAnswers={setAnswers} onSubs={setSubs} title="Date and description for each answer (Follow-up)" />
+      )}
+      <AnswerEditor list={remarks} onChange={setRemarks} noun="remark" title="Remarks (optional)" placeholder="Remark, e.g. Venue booked" />
+      <AnswerDetailRules
+        answers={remarks}
+        subs={subs}
+        onAnswers={setRemarks}
+        onSubs={setSubs}
+        group="remarks"
+        noun="remark"
+        title="Date and description for each remark (Report and Follow-up)"
+      />
       <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
         <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
         <button className="btn-primary" disabled={busy}>{busy ? 'Saving…' : initial ? 'Update' : 'Create'}</button>
@@ -833,7 +904,7 @@ export default function Activities() {
   ];
 
   const details = (a) => {
-    if (!a.answers?.length && !a.subActivities?.length) return null;
+    if (!a.answers?.length && !a.remarks?.length && !a.subActivities?.length) return null;
     return (
       <div className="grid gap-5 lg:grid-cols-2">
         <div>
@@ -852,6 +923,22 @@ export default function Activities() {
             </ul>
           ) : (
             <p className="text-sm text-slate-400">None</p>
+          )}
+          {a.remarks?.length > 0 && (
+            <>
+              <div className="mt-4 mb-2 flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+                <MessageSquareText className="h-3.5 w-3.5" /> Remarks ({a.remarks.length})
+              </div>
+              <ul className="space-y-1.5">
+                {a.remarks.map((x) => (
+                  <li key={x.text} className="text-sm">
+                    <span className="font-semibold text-slate-800">{x.text}</span>
+                    {x.combinable && <span className="badge ml-1.5 bg-accent-50 text-accent-700">combinable</span>}
+                    {x.description && <div className="text-xs text-slate-500">{x.description}</div>}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
         </div>
         <div>
@@ -875,6 +962,17 @@ export default function Activities() {
                       <span className="text-xs text-slate-400">No answers</span>
                     )}
                   </div>
+                  {sub.remarks?.answers?.length > 0 && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <span className="text-xs text-slate-500">Remarks:</span>
+                      {sub.remarks.answers.map((x) => (
+                        <span key={x} className="badge bg-amber-50 text-amber-800">
+                          {x}
+                          {(sub.remarks.combinable || []).includes(x) ? ' · combinable' : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -965,15 +1063,17 @@ export default function Activities() {
           <BulkUpload
             endpoint="/activities"
             templateName="Activities_upload_format.xlsx"
-            columnsHint="Name | Category | Report | Follow-up | Activity answer | Answer description | Answer combinable | Sub activity | Answers (comma-separated) | Combinable answers (comma-separated)"
+            columnsHint="Name | Category | Report | Follow-up | Activity answer | Answer description | Answer combinable | Sub activity | Answers (comma-separated) | Combinable answers (comma-separated) | Activity remark | Remark description | Remark combinable | Sub activity remarks (comma-separated) | Combinable remarks (comma-separated)"
             notes={[
               'Category: Tibb, Riyadah, Nazafat or Project.',
               'Report and Follow-up: Yes or No (at least one must be Yes).',
               'Activity answer: one answer of the activity per row; Answer description is only for the Super Admin. Both optional.',
               'Answer combinable: Yes = the JC can pick it together with other answers (optional, default No).',
               'Sub activity and Answers (comma-separated) are optional. Combinable answers: those of its Answers that can be picked together with others.',
-              'More answers / sub activities: add more rows with the same Name (Category, Report, Follow-up only on its first row).',
-              'Existing activity: its new answers / sub activities are added; a row with nothing new is listed at the end.',
+              'Activity remark: one remark of the activity per row, with Remark description (only for the Super Admin) and Remark combinable (Yes / No). All optional.',
+              'Sub activity remarks (comma-separated): remarks of that row\'s Sub activity. Combinable remarks: those of them that can be picked together with others.',
+              'More answers / remarks / sub activities: add more rows with the same Name (Category, Report, Follow-up only on its first row).',
+              'Existing activity: its new answers / remarks / sub activities are added; a row with nothing new is listed at the end.',
             ]}
             failedColumns={[
               { key: 'name', label: 'Name' },
@@ -983,6 +1083,8 @@ export default function Activities() {
               { key: 'activityAnswer', label: 'Activity answer' },
               { key: 'subActivity', label: 'Sub activity' },
               { key: 'answers', label: 'Answers' },
+              { key: 'activityRemark', label: 'Activity remark' },
+              { key: 'subRemarks', label: 'Sub activity remarks' },
             ]}
             onDone={load}
           />

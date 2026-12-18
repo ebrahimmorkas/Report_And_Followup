@@ -5,7 +5,7 @@ import Report from '../models/Report.js';
 import Jamaat from '../models/Jamaat.js';
 import Jamiat from '../models/Jamiat.js';
 import Activity from '../models/Activity.js';
-import { readActivityAnswers, readSubAnswers } from '../utils/subActivities.js';
+import { readActivityAnswers, readRemarks, readSubAnswers } from '../utils/subActivities.js';
 import { applyTextFieldRules } from '../utils/fieldRules.js';
 import { activityLabel, NOT_DELETED } from '../models/entryActivity.js';
 import { isValidId } from '../utils/http.js';
@@ -30,7 +30,7 @@ const POPULATE = [
   { path: 'jamiat', select: 'name' },
   { path: 'jamaat', select: 'name' },
   // subActivities / answers (without the Super Admin-only descriptions): the move form asks the sub activity answers afresh (they start empty).
-  { path: 'activity', select: 'name category subActivities reportDateMode textFieldRules answers.text answers._id answers.combinable answers.combinesWithAll answers.combinesWith' },
+  { path: 'activity', select: 'name category subActivities reportDateMode textFieldRules answers.text answers._id answers.combinable answers.combinesWithAll answers.combinesWith remarks.text remarks._id remarks.combinable remarks.combinesWithAll remarks.combinesWith remarks.dateMode remarks.descriptionMode' },
   { path: 'inPlaceOf', select: 'name category reportDateMode textFieldRules' },
   { path: 'createdBy', select: 'name mobile' },
 ];
@@ -117,13 +117,16 @@ router.post('/:id', async (req, res) => {
   if (sub.error) return res.status(400).json({ message: sub.error });
   const main = readActivityAnswers(req.body?.activityAnswers, listed);
   if (main.error) return res.status(400).json({ message: main.error });
+  // Remarks start empty on the move form too (the follow-up's remarks are copied into Notes).
+  const rem = readRemarks(req.body || {}, listed, null, { noFuture: true });
+  if (rem.error) return res.status(400).json({ message: rem.error });
 
   // Report date setting of the activity (a new activity done "in place of" one follows that one).
   const dateActivity = listed || (followUp.inPlaceOf ? await Activity.findById(followUp.inPlaceOf).select('reportDateMode textFieldRules').lean() : null);
   const dateMode = dateActivity?.reportDateMode || 'required';
   if (dateMode === 'hidden') data.conductedDate = null;
   else if (dateMode === 'required' && !data.conductedDate) return res.status(400).json({ message: CONDUCTED_DATE_REQUIRED });
-  // Remarks box: the activity's setting and the picked answers.
+  // Notes box (`remarks`): the activity's setting and the picked answers.
   const textError = applyTextFieldRules(data, ['remarks'], dateActivity, main.activityAnswers?.answers);
   if (textError) return res.status(400).json({ message: textError });
 
@@ -149,6 +152,8 @@ router.post('/:id', async (req, res) => {
     inPlaceOf: followUp.inPlaceOf,
     activityAnswers: main.activityAnswers,
     subAnswers: sub.subAnswers,
+    activityRemarks: rem.activityRemarks,
+    subRemarks: rem.subRemarks,
     activityKey,
     createdBy: req.user._id,
   };

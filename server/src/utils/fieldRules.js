@@ -9,7 +9,7 @@ import { DATE_MODES } from '../models/Activity.js';
 export const TEXT_FIELDS = {
   description: 'Description', // Follow-up
   issues: 'Issues', // Follow-up
-  remarks: 'Remarks', // Report
+  remarks: 'Notes', // Report (stored as `remarks`)
 };
 export const DEFAULT_TEXT_MODE = 'optional';
 

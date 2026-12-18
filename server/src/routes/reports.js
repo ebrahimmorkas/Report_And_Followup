@@ -1,7 +1,7 @@
 import Report from '../models/Report.js';
 import { createEntryRouter, readExtras } from './entryRouter.js';
 import { entryCategory } from '../models/entryActivity.js';
-import { activityAnswersText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
+import { activityAnswersText, remarkDetailsText, remarksRichText, remarksText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
 import { parseDateOnly, todayString, formatDate } from '../utils/dates.js';
 
 /** Message when the conducted date is required (activity date setting) but missing. */
@@ -14,9 +14,10 @@ export function readPayload(body) {
   if (given && !conductedDate) return { error: 'Invalid conducted date' };
   if (given && body.conductedDate > todayString()) return { error: 'Conducted date cannot be in the future' };
 
-  if (body.remarks !== undefined && typeof body.remarks !== 'string') return { error: 'Invalid remarks' };
+  // Free-text "Notes" box (stored as `remarks`; the picked remarks are activityRemarks / subRemarks).
+  if (body.remarks !== undefined && typeof body.remarks !== 'string') return { error: 'Invalid notes' };
   const remarks = (body.remarks || '').trim();
-  if (remarks.length > 2000) return { error: 'Remarks are too long (max 2000 characters)' };
+  if (remarks.length > 2000) return { error: 'Notes are too long (max 2000 characters)' };
 
   const { extras, error } = readExtras(body.extraActivities, (item, n) => {
     const name = typeof item.name === 'string' ? item.name.trim() : '';
@@ -43,8 +44,10 @@ export const reportSnapshot = (d) => ({
   'In Place Of': d.inPlaceOf?.name || '',
   'Activity Answers': activityAnswersText(d.activityAnswers),
   'Sub Activities': subAnswersText(d.subAnswers, ' | '),
+  Remarks: remarksText(d),
+  'Remark Details': remarkDetailsText(d, ' | '),
   'Conducted Date': formatDate(d.conductedDate),
-  Remarks: d.remarks || '',
+  Notes: d.remarks || '',
   'Extra Activities': extrasText(d, ', '),
 });
 
@@ -69,8 +72,10 @@ export const reportConfig = {
     { header: 'Conducted Date', key: 'date', width: 15 },
     { header: 'Activity Answers', key: 'activityAnswers', width: 35 },
     { header: 'Sub Activities', key: 'subAnswers', width: 45 },
+    { header: 'Remarks', key: 'pickedRemarks', width: 40 },
+    { header: 'Remark Details', key: 'remarkDetails', width: 45 },
     { header: 'Extra Activities', key: 'extras', width: 40 },
-    { header: 'Remarks', key: 'remarks', width: 40 },
+    { header: 'Notes', key: 'remarks', width: 40 },
     { header: 'Created By', key: 'createdBy', width: 22 },
     { header: 'Created On', key: 'createdAt', width: 15 },
     { header: 'Edited By', key: 'editedBy', width: 22 },
@@ -83,6 +88,8 @@ export const reportConfig = {
     inPlaceOf: d.inPlaceOf?.name || '',
     activityAnswers: activityAnswersText(d.activityAnswers),
     subAnswers: subAnswersRichText(d.subAnswers),
+    pickedRemarks: remarksRichText(d),
+    remarkDetails: remarkDetailsText(d),
     date: formatDate(d.conductedDate),
     extras: extrasText(d, '\n'),
     remarks: d.remarks,

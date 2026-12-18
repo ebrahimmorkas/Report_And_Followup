@@ -25,6 +25,30 @@ const answerModeSchema = new mongoose.Schema(
   { _id: false }
 );
 
+/** One predefined answer (or remark) of an activity. Its description is seen only by the Super Admin. */
+const answerItemSchema = new mongoose.Schema({
+  text: { type: String, required: true, trim: true },
+  description: { type: String, trim: true, default: '' },
+  combinable: { type: Boolean, default: false },
+  combinesWithAll: { type: Boolean, default: true },
+  combinesWith: [{ type: String, trim: true }],
+  // The JC's own date / description for this answer when it is ticked (default hidden).
+  // Activity answers: Follow-up only. Remarks: Follow-up and Report.
+  dateMode: { type: String, enum: DATE_MODES, default: 'hidden' },
+  descriptionMode: { type: String, enum: DATE_MODES, default: 'hidden' },
+});
+
+/** A sub activity's remarks: same rules as its answers (pick one, combinable ones, date / description). */
+const remarkGroupSchema = new mongoose.Schema(
+  {
+    answers: [{ type: String, trim: true }],
+    combinable: [{ type: String, trim: true }],
+    combineRules: [{ _id: false, answer: { type: String, trim: true }, with: [{ type: String, trim: true }] }],
+    answerModes: [answerModeSchema],
+  },
+  { _id: false }
+);
+
 const activitySchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -36,18 +60,9 @@ const activitySchema = new mongoose.Schema(
     // The JC picks ONE answer; answers marked combinable can also be ticked alongside it (and each other).
     // A combinable answer goes with every other answer (combinesWithAll, also answers added later), or only
     // with the answers in combinesWith. Two answers go together only if neither one's list forbids the other.
-    answers: [
-      {
-        text: { type: String, required: true, trim: true },
-        description: { type: String, trim: true, default: '' },
-        combinable: { type: Boolean, default: false },
-        combinesWithAll: { type: Boolean, default: true },
-        combinesWith: [{ type: String, trim: true }],
-        // Follow-up only: the JC's own date / description for this answer when it is ticked (default hidden).
-        dateMode: { type: String, enum: DATE_MODES, default: 'hidden' },
-        descriptionMode: { type: String, enum: DATE_MODES, default: 'hidden' },
-      },
-    ],
+    answers: [answerItemSchema],
+    // Optional predefined remarks (not linked to the answers): same rules as answers, in Report and Follow-up.
+    remarks: [answerItemSchema],
     // Optional sub activities, each with its own answers (same one-answer rule).
     // combinable = the answers (texts, from `answers`) that may be ticked together with others.
     // combineRules = a combinable answer that goes only with some answers; one without a rule goes with all.
@@ -59,6 +74,8 @@ const activitySchema = new mongoose.Schema(
         combineRules: [{ _id: false, answer: { type: String, trim: true }, with: [{ type: String, trim: true }] }],
         // Follow-up only: date / description boxes per answer (answers not listed here: both hidden).
         answerModes: [answerModeSchema],
+        // The sub activity's own remarks.
+        remarks: { type: remarkGroupSchema, default: () => ({}) },
       },
     ],
     // Main date of entries of this activity: required (default), optional, or hidden (no date box; dates saved

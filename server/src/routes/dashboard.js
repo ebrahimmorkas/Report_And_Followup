@@ -39,6 +39,10 @@ const MODULES = {
   followup: { key: 'followup', title: 'Follow-up', Model: FollowUp, cfg: followUpConfig, flag: 'showInFollowUp' },
 };
 const OTHER = '__other__';
+// Remarks travel in the same `answer` parameter as answers, marked with this prefix.
+const REMARK = '__remark__:';
+const isRemark = (v) => typeof v === 'string' && v.startsWith(REMARK);
+const labelOf = (v) => (v === OTHER ? 'Other' : isRemark(v) ? `Remark ${v.slice(REMARK.length)}` : v);
 const LAYOUTS = ['all', 'filled-sheets', 'filled-single'];
 const NOT_AVAILABLE = 'This dashboard link is not valid or has been turned off. Please ask for a new link.';
 
@@ -56,6 +60,14 @@ async function scope(jamiatId) {
   return { jamiats, jamaats };
 }
 
+/** Did the entry tick this answer (or Other, or a remark)? */
+const ticked = (e, a) =>
+  a === OTHER
+    ? Boolean(e.activityAnswers?.other)
+    : isRemark(a)
+      ? (e.activityRemarks?.answers || []).includes(a.slice(REMARK.length))
+      : (e.activityAnswers?.answers || []).includes(a);
+
 /** Live entries of the activity in these Jamaats. */
 function entriesOf(mod, activity, jamaats, populate = false) {
   const q = mod.Model.find({
@@ -63,39 +75,44 @@ function entriesOf(mod, activity, jamaats, populate = false) {
     jamaat: { $in: jamaats.map((j) => j._id) },
     $or: [{ activity: activity._id }, { inPlaceOf: activity._id }],
   }).sort({ [mod.cfg.dateField]: 1, createdAt: 1 });
-  return populate ? q.populate(ENTRY_POPULATE).lean() : q.select(`jamiat jamaat activityAnswers ${mod.cfg.dateField}`).lean();
+  return populate ? q.populate(ENTRY_POPULATE).lean() : q.select(`jamiat jamaat activityAnswers activityRemarks ${mod.cfg.dateField}`).lean();
 }
 
-/** Per Jamaat: which answers were ticked (over all its entries) and whether Other was. */
+/** Per Jamaat: which answers and remarks were ticked (over all its entries) and whether Other was. */
 function answersByJamaat(entries) {
   const map = new Map();
   for (const e of entries) {
     const k = String(e.jamaat);
-    if (!map.has(k)) map.set(k, { answers: new Set(), other: false });
+    if (!map.has(k)) map.set(k, { answers: new Set(), remarks: new Set(), other: false });
     const m = map.get(k);
     for (const a of e.activityAnswers?.answers || []) m.answers.add(a);
+    for (const a of e.activityRemarks?.answers || []) m.remarks.add(a);
     if (e.activityAnswers?.other) m.other = true;
   }
   return map;
 }
 
-/** Answer list: the activity's answers (with descriptions), plus answers found only on older entries. */
-function answerList(activity, byJamaat) {
-  const list = (activity.answers || []).map((a) => ({ text: a.text, description: a.description || '' }));
+/**
+ * Answer (or remark: key 'remarks') list: the activity's ones (with descriptions), plus ones found only on
+ * older entries.
+ */
+function answerList(activity, byJamaat, key = 'answers') {
+  const list = (activity[key] || []).map((a) => ({ text: a.text, description: a.description || '' }));
   for (const m of byJamaat.values()) {
-    for (const a of m.answers) if (!list.some((x) => x.text === a)) list.push({ text: a, description: '', removed: true });
+    for (const a of m[key]) if (!list.some((x) => x.text === a)) list.push({ text: a, description: '', removed: true });
   }
   return list;
 }
 
-function counts(jamaats, byJamaat, answers) {
+function counts(jamaats, byJamaat, answers, remarks = []) {
   const filled = jamaats.filter((j) => byJamaat.has(String(j._id)));
-  const tick = (text) => filled.filter((j) => byJamaat.get(String(j._id)).answers.has(text)).length;
+  const tick = (text, key = 'answers') => filled.filter((j) => byJamaat.get(String(j._id))[key].has(text)).length;
   return {
     total: jamaats.length,
     filled: filled.length,
     notFilled: jamaats.length - filled.length,
     answerCounts: Object.fromEntries(answers.map((a) => [a.text, tick(a.text)])),
+    remarkCounts: Object.fromEntries(remarks.map((a) => [a.text, tick(a.text, 'remarks')])),
     other: filled.filter((j) => byJamaat.get(String(j._id)).other).length,
   };
 }
@@ -153,12 +170,13 @@ router.get('/:token', async (req, res) => {
   for (const mod of await modulesOf(activity)) {
     const byJamaat = answersByJamaat(await entriesOf(mod, activity, sc.jamaats));
     const answers = answerList(activity, byJamaat);
+    const remarks = answerList(activity, byJamaat, 'remarks');
     const jamiatRows = sc.jamiats.map((j) => ({
       _id: j._id,
       name: j.name,
-      ...counts(sc.jamaats.filter((m) => String(m.jamiat) === String(j._id)), byJamaat, answers),
+      ...counts(sc.jamaats.filter((m) => String(m.jamiat) === String(j._id)), byJamaat, answers, remarks),
     }));
-    sections.push({ module: mod.key, title: mod.title, answers, ...counts(sc.jamaats, byJamaat, answers), jamiatRows });
+    sections.push({ module: mod.key, title: mod.title, answers, remarks, ...counts(sc.jamaats, byJamaat, answers, remarks), jamiatRows });
   }
 
   res.setHeader('Cache-Control', 'no-store');
@@ -201,6 +219,7 @@ router.get('/:token/jamaats', async (req, res) => {
       filled: Boolean(m),
       date: date.get(k) || null,
       answers: m ? [...m.answers] : [],
+      remarks: m ? [...m.remarks] : [],
       other: Boolean(m?.other),
       otherDescription: o ? o.description.join('\n') : '',
       otherIssues: o ? o.issues.join('\n') : '',
@@ -238,9 +257,9 @@ router.get('/:token/export', async (req, res) => {
   const layout = LAYOUTS.includes(req.query.layout) ? req.query.layout : 'all';
 
   const entries = await entriesOf(ctx.mod, ctx.activity, ctx.jamaats, true);
-  const items = entries.filter((e) => (answer === OTHER ? e.activityAnswers?.other : (e.activityAnswers?.answers || []).includes(answer)));
+  const items = entries.filter((e) => ticked(e, answer));
   const wb = await buildEntriesWorkbook(ctx.mod.cfg, items, { layout, jamiat: req.query.jamiat || '' });
-  const label = answer === OTHER ? 'Other' : answer;
+  const label = labelOf(answer);
   await sendWorkbook(res, wb, `${safeName(ctx.activity.name)}_${ctx.mod.cfg.exportName}_${safeName(label)}`);
 });
 
@@ -251,14 +270,17 @@ router.get('/:token/not-ticked', async (req, res) => {
   const answer = typeof req.query.answer === 'string' ? req.query.answer : '';
   const byJamaat = answersByJamaat(await entriesOf(ctx.mod, ctx.activity, ctx.jamaats));
   const jamiatName = new Map(ctx.jamiats.map((j) => [String(j._id), j.name]));
-  const label = answer === OTHER ? 'Other' : answer;
+  const label = labelOf(answer);
+  const remark = isRemark(answer);
 
   const rows = [];
   for (const j of ctx.jamaats) {
     const m = byJamaat.get(String(j._id));
     let status = null;
     if (!m) status = 'No entry';
-    else if (answer && !(answer === OTHER ? m.other : m.answers.has(answer))) {
+    else if (remark && !m.remarks.has(answer.slice(REMARK.length))) {
+      status = m.remarks.size ? `Entry with other remarks: ${[...m.remarks].join(', ')}` : 'Entry without any remark';
+    } else if (answer && !remark && !(answer === OTHER ? m.other : m.answers.has(answer))) {
       const given = [...m.answers, ...(m.other ? ['Other'] : [])];
       status = given.length ? `Entry with other answers: ${given.join(', ')}` : 'Entry without any answer';
     }
@@ -270,7 +292,7 @@ router.get('/:token/not-ticked', async (req, res) => {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(answer ? 'Not ticked' : 'Not filled');
   const title = answer
-    ? `${ctx.mod.title}: ${ctx.activity.name} – Jamaats that did not tick "${label}"`
+    ? `${ctx.mod.title}: ${ctx.activity.name} – Jamaats that did not tick ${remark ? `remark "${answer.slice(REMARK.length)}"` : `"${label}"`}`
     : `${ctx.mod.title}: ${ctx.activity.name} – Jamaats not filled`;
   ws.addRow([title]).font = { bold: true, size: 12 };
   ws.addRow([`${rows.length} of ${ctx.jamaats.length} Jamaats (as on ${formatDate(new Date())})`]);
@@ -326,13 +348,12 @@ router.get('/:token/jc-work', async (req, res) => {
     $or: [{ activity: ctx.activity._id }, { inPlaceOf: ctx.activity._id }],
     ...(from || to ? { updatedAt: saved } : {}),
   })
-    .select('jamiat activityAnswers createdBy updatedBy updatedAt')
+    .select('jamiat activityAnswers activityRemarks createdBy updatedBy updatedAt')
     .populate('createdBy', 'name role')
     .populate('updatedBy', 'name role')
     .lean();
 
   const jamiatName = new Map(ctx.jamiats.map((j) => [String(j._id), j.name]));
-  const ticked = (e, a) => (a === OTHER ? Boolean(e.activityAnswers?.other) : (e.activityAnswers?.answers || []).includes(a));
   const byJc = new Map();
   const fromDay = req.query.from || '';
   const toDay = req.query.to || '';
@@ -353,7 +374,7 @@ router.get('/:token/jc-work', async (req, res) => {
 
   const cmp = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' });
   const rows = [...byJc.values()].sort((a, b) => cmp(a.name, b.name));
-  const labels = chosen.map((a) => (a === OTHER ? 'Other' : a));
+  const labels = chosen.map(labelOf);
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('JC Work');
   ws.addRow([`${ctx.mod.title}: ${ctx.activity.name} – JC work as on ${formatDate(new Date(`${todayString()}T00:00:00Z`))}`]).font = { bold: true, size: 12 };

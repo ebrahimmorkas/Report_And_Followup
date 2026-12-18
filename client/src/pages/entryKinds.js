@@ -8,7 +8,8 @@ export const KINDS = {
     dateField: 'conductedDate',
     dateModeField: 'reportDateMode',
     dateLabel: 'Date conducted',
-    textFields: [{ key: 'remarks', label: 'Remarks' }],
+    // Free-text box, stored as `remarks` (the picked remarks are separate).
+    textFields: [{ key: 'remarks', label: 'Notes' }],
     extrasHaveDate: true,
     extrasHint: 'Other activities conducted along with this event',
     noFutureDate: true,

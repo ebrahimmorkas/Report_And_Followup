@@ -9,7 +9,10 @@ import { useAuth } from '../auth/AuthContext';
 import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
 import {
   ActivityAnswersInput,
+  RemarksInput,
   SubAnswersInput,
+  toRemarkBody,
+  toRemarkState,
   toActivityAnswerBody,
   toActivityAnswerState,
   toAnswerBody,
@@ -42,6 +45,8 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
   // Sub activity answers (listed activities only). Saved answers apply only while the same activity is selected.
   const [subState, setSubState] = useState(() => toAnswerState(initial?.subAnswers));
   const [mainState, setMainState] = useState(() => toActivityAnswerState(initial?.activityAnswers));
+  // Remarks picked from the activity's remark list (listed activities only; not linked to the answers).
+  const [remarkState, setRemarkState] = useState(() => toRemarkState(initial));
   const sameAsSaved = Boolean(initial?.activity?._id) && activity === initial.activity._id;
   const selected = isOther ? null : allActivities.find((a) => a._id === activity);
   // Date setting: of the selected activity, or of the "in place of" activity of a new one.
@@ -100,6 +105,7 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
       ...(isOther ? { customActivity, customCategory, inPlaceOf: inPlaceOf || null } : { activity }),
       activityAnswers: isOther ? null : toActivityAnswerBody(mainState),
       subAnswers: isOther ? [] : toAnswerBody(subState),
+      ...(isOther ? { activityRemarks: null, subRemarks: [] } : toRemarkBody(remarkState)),
       [cfg.dateField]: date,
       ...texts,
       extraActivities: extras,
@@ -160,6 +166,7 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
               const back = initial?.activity?._id && e.target.value === initial.activity._id;
               setSubState(back ? toAnswerState(initial.subAnswers) : {});
               setMainState(toActivityAnswerState(back ? initial.activityAnswers : null));
+              setRemarkState(toRemarkState(back ? initial : null));
             }}
             required
           >
@@ -233,6 +240,8 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
           withDetails={Boolean(cfg.answerDetails)}
         />
       )}
+
+      {selected && <RemarksInput activity={selected} saved={sameAsSaved ? initial : null} value={remarkState} onChange={setRemarkState} maxDate={maxDate} />}
 
       {textBoxes.length > 0 && (
         <div className={`grid gap-4 ${textBoxes.length > 1 ? 'sm:grid-cols-2' : ''}`}>

@@ -24,6 +24,32 @@ const answerDetailSchema = new mongoose.Schema(
  *  - 'a:<activityId>'  for a listed activity, or a new activity done in place of that activity
  *  - 'c:<lowercase name>' for a new activity not mapped to any listed activity
  */
+/** Picked answers (or remarks) of the activity itself. */
+const pickSchema = () =>
+  new mongoose.Schema(
+    {
+      answers: [{ type: String, trim: true }],
+      // Legacy: the built-in "Other" answer is no longer offered; old entries keep it (and can untick it).
+      other: { type: Boolean, default: false },
+      otherDescription: { type: String, trim: true, default: '' },
+      otherIssues: { type: String, trim: true, default: '' },
+      details: [answerDetailSchema],
+    },
+    { _id: false }
+  );
+
+/** Picked answers (or remarks) of one sub activity. */
+const subPickFields = () => ({
+  _id: false,
+  subActivity: { type: ObjectId },
+  name: { type: String, trim: true },
+  answers: [{ type: String, trim: true }],
+  other: { type: Boolean, default: false },
+  otherDescription: { type: String, trim: true, default: '' },
+  otherIssues: { type: String, trim: true, default: '' },
+  details: [answerDetailSchema],
+});
+
 export const activityFields = {
   activity: { type: ObjectId, ref: 'Activity', default: null, index: true },
   customActivity: { type: String, trim: true, default: '' },
@@ -33,33 +59,19 @@ export const activityFields = {
   activityKey: { type: String },
   // Answers to the activity itself (listed activities only), stored as text like subAnswers. null = none.
   activityAnswers: {
-    type: new mongoose.Schema(
-      {
-        answers: [{ type: String, trim: true }],
-        // Legacy: the built-in "Other" answer is no longer offered; old entries keep it (and can untick it).
-        other: { type: Boolean, default: false },
-        otherDescription: { type: String, trim: true, default: '' },
-        otherIssues: { type: String, trim: true, default: '' },
-        details: [answerDetailSchema],
-      },
-      { _id: false }
-    ),
+    type: pickSchema(),
+    default: null,
+  },
+  // Remarks picked from the activity's remark list (same shape as activityAnswers; "other" unused). null = none.
+  activityRemarks: {
+    type: pickSchema(),
     default: null,
   },
   // Answers to the activity's sub activities (listed activities only). Name and answers are stored as text,
   // so entries keep them even if the Super Admin later renames or removes a sub activity / answer.
-  subAnswers: [
-    {
-      _id: false,
-      subActivity: { type: ObjectId },
-      name: { type: String, trim: true },
-      answers: [{ type: String, trim: true }],
-      other: { type: Boolean, default: false },
-      otherDescription: { type: String, trim: true, default: '' },
-      otherIssues: { type: String, trim: true, default: '' },
-      details: [answerDetailSchema],
-    },
-  ],
+  subAnswers: [subPickFields()],
+  // Remarks picked for the sub activities (same shape as subAnswers; "other" unused).
+  subRemarks: [subPickFields()],
   // Soft delete: entries are never removed from the database.
   isDeleted: { type: Boolean, default: false, index: true },
   deletedAt: { type: Date, default: null },
