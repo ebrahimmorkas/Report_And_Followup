@@ -1,4 +1,6 @@
 import { isValidId } from './http.js';
+import { formatDate, parseDateOnly } from './dates.js';
+import { DATE_MODES } from '../models/Activity.js';
 
 /**
  * Sub activities (optional) of an activity, each with its own list of answers.
@@ -67,11 +69,89 @@ export function readSubActivityDefs(raw) {
       // Goes with every other answer: no rule needed (it then also goes with answers added later).
       if (withList.length < others.length) combineRules.push({ answer, with: withList });
     }
-    const sub = { name, answers, combinable, combineRules };
+    if (item.answerModes !== undefined && !Array.isArray(item.answerModes)) return { error: `Sub activity "${name}": invalid answer date / description settings` };
+    const modes = readAnswerModes(item.answerModes || [], answers, `Sub activity "${name}"`);
+    if (modes.error) return modes;
+    const sub = { name, answers, combinable, combineRules, answerModes: modes.list };
     if (item._id && isValidId(item._id)) sub._id = item._id;
     subActivities.push(sub);
   }
   return { subActivities };
+}
+
+// ---------- Follow-up: date and description per ticked answer ----------
+// The Super Admin sets, per answer, whether the JC sees a date box and a description box for it
+// (required / optional / hidden; hidden by default).
+
+const HIDDEN = 'hidden';
+const MODE_TEXT = { required: 'Required', optional: 'Optional', hidden: 'Hidden' };
+
+/** One answer's modes from a body item: { dateMode, descriptionMode } (missing = hidden), or { error }. */
+function readModePair(item, where) {
+  const out = {};
+  for (const [key, label] of [['dateMode', 'Date'], ['descriptionMode', 'Description']]) {
+    const v = item?.[key] ?? HIDDEN;
+    if (!DATE_MODES.includes(v)) return { error: `${where}: ${label} - choose Required, Optional or Hidden` };
+    out[key] = v;
+  }
+  return out;
+}
+
+/** Sub activity answer modes: [{ answer, dateMode, descriptionMode }] for answers in the list; all-hidden ones dropped. */
+function readAnswerModes(raw, answers, where) {
+  const list = [];
+  for (const item of raw) {
+    const answer = answers.find((a) => lower(a) === lower(clean(item?.answer)));
+    if (!answer || list.some((x) => x.answer === answer)) continue;
+    const pair = readModePair(item, `${where}, answer "${answer}"`);
+    if (pair.error) return pair;
+    if (pair.dateMode !== HIDDEN || pair.descriptionMode !== HIDDEN) list.push({ answer, ...pair });
+  }
+  return { list };
+}
+
+/** " [date: Required, description: Optional]" for the audit log; '' when both hidden. */
+function modesText(m) {
+  const parts = [];
+  if (m?.dateMode && m.dateMode !== HIDDEN) parts.push(`date: ${MODE_TEXT[m.dateMode]}`);
+  if (m?.descriptionMode && m.descriptionMode !== HIDDEN) parts.push(`description: ${MODE_TEXT[m.descriptionMode]}`);
+  return parts.length ? ` [${parts.join(', ')}]` : '';
+}
+
+/**
+ * Validates the date / description the JC gave for each ticked answer (`answers`, already validated).
+ * `modes` = Map(lowercase answer -> { dateMode, descriptionMode }); answers without one have no boxes.
+ * Hidden boxes keep what was saved earlier (`saved` details). `relaxed` skips the Required check (Bulk
+ * resending sub activity answers it cannot edit). Returns { details } or { error }.
+ */
+function readDetails(raw, answers, modes, saved = [], name, relaxed = false) {
+  if (raw !== undefined && raw !== null && !Array.isArray(raw)) return { error: `${name}: invalid answer details` };
+  const given = new Map((raw || []).map((d) => [lower(clean(d?.answer)), d]));
+  const before = new Map((saved || []).map((d) => [lower(d.answer), d]));
+  const details = [];
+  for (const answer of answers) {
+    const m = modes.get(lower(answer)) || {};
+    const old = before.get(lower(answer));
+    const item = given.get(lower(answer)) || {};
+    let date = old?.date ?? null;
+    if ((m.dateMode || HIDDEN) !== HIDDEN) {
+      const v = item.date;
+      date = v === undefined || v === null || v === '' ? null : parseDateOnly(v);
+      if (v && !date) return { error: `${name}: invalid date for "${answer}"` };
+      if (!date && m.dateMode === 'required' && !relaxed) return { error: `${name}: enter the date for "${answer}"` };
+    }
+    let description = old?.description || '';
+    if ((m.descriptionMode || HIDDEN) !== HIDDEN) {
+      if (item.description !== undefined && item.description !== null && typeof item.description !== 'string') {
+        return { error: `${name}: invalid description for "${answer}"` };
+      }
+      description = (item.description || '').trim();
+      if (description.length > 2000) return { error: `${name}: description for "${answer}" is too long (max 2000 characters)` };
+      if (!description && m.descriptionMode === 'required' && !relaxed) return { error: `${name}: enter the description for "${answer}"` };
+    }
+    if (date || description) details.push({ answer, date, description });
+  }
+  return { details };
 }
 
 /** The answers of `answers` named in `list` (case-insensitive), in the answer order. */
@@ -92,7 +172,9 @@ export const subActivityDefsText = (subs = []) =>
     .map((s) => {
       const comb = new Set((s.combinable || []).map(lower));
       const text = (a) => markCombinable(a, comb.has(lower(a)), (s.combineRules || []).find((r) => lower(r.answer) === lower(a))?.with);
-      return `${s.name}: ${s.answers.length ? s.answers.map(text).join(', ') : '(no answers)'}`;
+      const modes = new Map((s.answerModes || []).map((m) => [lower(m.answer), m]));
+      const full = (a) => text(a) + modesText(modes.get(lower(a)));
+      return `${s.name}: ${s.answers.length ? s.answers.map(full).join(', ') : '(no answers)'}`;
     })
     .join('; ');
 
@@ -134,6 +216,8 @@ function oneAnswerError(answers, { combinable, rules }, name) {
  * Only sub activities with at least one answer ticked are stored.
  * options.keepUnchanged: skip the one-answer rule for a sub activity whose answers are exactly the saved ones
  * (used by Bulk, which cannot edit sub activity answers).
+ * options.details (Follow-up): also read item.details = [{ answer, date, description }] for the ticked answers,
+ * following the Super Admin's date / description setting of each answer. Without it no details are stored.
  */
 export function readSubAnswers(raw, activity, previous = [], options = {}) {
   if (raw === undefined || raw === null) return { subAnswers: [] };
@@ -143,13 +227,22 @@ export function readSubAnswers(raw, activity, previous = [], options = {}) {
   // Allowed: current sub activities and answers, plus whatever this entry already had saved.
   const allowed = new Map();
   for (const s of activity.subActivities || []) {
-    allowed.set(String(s._id), { name: s.name, answers: [...s.answers], rules: ruleSet(s.combinable, s.combineRules), other: false, saved: [] });
+    allowed.set(String(s._id), {
+      name: s.name,
+      answers: [...s.answers],
+      rules: ruleSet(s.combinable, s.combineRules),
+      modes: new Map((s.answerModes || []).map((m) => [lower(m.answer), m])),
+      other: false,
+      saved: [],
+      savedDetails: [],
+    });
   }
   for (const p of previous || []) {
     const k = String(p.subActivity);
-    const cur = allowed.get(k) || { name: p.name, answers: [], rules: ruleSet(), other: false, saved: [] };
+    const cur = allowed.get(k) || { name: p.name, answers: [], rules: ruleSet(), modes: new Map(), other: false, saved: [], savedDetails: [] };
     for (const a of p.answers || []) if (!cur.answers.some((x) => lower(x) === lower(a))) cur.answers.push(a);
     cur.saved = [...(p.answers || [])];
+    cur.savedDetails = p.details || [];
     if (p.other) cur.other = true;
     allowed.set(k, cur);
   }
@@ -182,7 +275,13 @@ export function readSubAnswers(raw, activity, previous = [], options = {}) {
     if (oneErr) return { error: oneErr };
     // Keep the order the Super Admin set.
     answers.sort((a, b) => def.answers.indexOf(a) - def.answers.indexOf(b));
-    subAnswers.push({ subActivity: id, name: def.name, answers, other, otherDescription, otherIssues });
+    let details = [];
+    if (options.details) {
+      const d = readDetails(item.details, answers, def.modes, def.savedDetails, options.label || label(def.name), Boolean(unchanged));
+      if (d.error) return d;
+      details = d.details;
+    }
+    subAnswers.push({ subActivity: id, name: def.name, answers, other, otherDescription, otherIssues, details });
   }
   // Same order as the activity's sub activities; ones removed later go last.
   const order = [...allowed.keys()];
@@ -227,7 +326,9 @@ export function readAnswerDefs(raw) {
     if (item.combinesWith !== undefined && item.combinesWith !== null && !Array.isArray(item.combinesWith)) {
       return { error: `Answer "${text}": invalid combine list` };
     }
-    const a = { text, description, combinable: Boolean(item.combinable), combinesWithAll: true, combinesWith: [], raw: item.combinesWith };
+    const pair = readModePair(item, `Answer "${text}"`);
+    if (pair.error) return pair;
+    const a = { text, description, combinable: Boolean(item.combinable), combinesWithAll: true, combinesWith: [], ...pair, raw: item.combinesWith };
     if (item._id && isValidId(item._id)) a._id = item._id;
     answers.push(a);
   }
@@ -252,7 +353,7 @@ const withListOf = (a) => (a.combinable && a.combinesWithAll === false ? a.combi
 
 /** "Done (description); Not done; Photos sent (combinable with Done)" for the audit log (Super Admin only). */
 export const answerDefsText = (answers = []) =>
-  (answers || []).map((a) => markCombinable(a.description ? `${a.text} (${a.description})` : a.text, a.combinable, withListOf(a))).join('; ');
+  (answers || []).map((a) => markCombinable(a.description ? `${a.text} (${a.description})` : a.text, a.combinable, withListOf(a)) + modesText(a)).join('; ');
 
 /** Activity answers without the Super Admin-only descriptions (for JCs). */
 export const publicAnswers = (answers = []) =>
@@ -262,6 +363,8 @@ export const publicAnswers = (answers = []) =>
     combinable: Boolean(a.combinable),
     combinesWithAll: a.combinesWithAll !== false,
     combinesWith: a.combinesWith || [],
+    dateMode: a.dateMode || HIDDEN,
+    descriptionMode: a.descriptionMode || HIDDEN,
   }));
 
 /**
@@ -269,7 +372,7 @@ export const publicAnswers = (answers = []) =>
  * `previous` = the entry's saved activity answers (same activity): answers removed later stay allowed there.
  * Returns { activityAnswers } (null when nothing ticked) or { error }.
  */
-export function readActivityAnswers(raw, activity, previous = null) {
+export function readActivityAnswers(raw, activity, previous = null, options = {}) {
   if (raw === undefined || raw === null || !activity) return { activityAnswers: null };
   if (typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Invalid activity answers' };
   // Same rules as one sub activity, under a fixed key.
@@ -279,13 +382,19 @@ export function readActivityAnswers(raw, activity, previous = null) {
     answers: (activity.answers || []).map((a) => a.text),
     combinable: (activity.answers || []).filter((a) => a.combinable).map((a) => a.text),
     combineRules: (activity.answers || []).filter((a) => withListOf(a)).map((a) => ({ answer: a.text, with: withListOf(a) })),
+    answerModes: (activity.answers || []).map((a) => ({ answer: a.text, dateMode: a.dateMode || HIDDEN, descriptionMode: a.descriptionMode || HIDDEN })),
   };
-  const prev = previous ? [{ subActivity: 'activity', name: activity.name, answers: previous.answers || [], other: previous.other }] : [];
-  const { subAnswers, error } = readSubAnswers([{ ...raw, subActivity: 'activity' }], { subActivities: [def] }, prev);
+  const prev = previous
+    ? [{ subActivity: 'activity', name: activity.name, answers: previous.answers || [], other: previous.other, details: previous.details || [] }]
+    : [];
+  const { subAnswers, error } = readSubAnswers([{ ...raw, subActivity: 'activity' }], { subActivities: [def] }, prev, {
+    details: Boolean(options.details),
+    label: 'Activity answers',
+  });
   if (error) return { error: error.replace(`Sub activity "${activity.name}"`, 'Activity answers') };
   if (!subAnswers.length) return { activityAnswers: null };
-  const { answers, other, otherDescription, otherIssues } = subAnswers[0];
-  return { activityAnswers: { answers, other, otherDescription, otherIssues } };
+  const { answers, other, otherDescription, otherIssues, details } = subAnswers[0];
+  return { activityAnswers: { answers, other, otherDescription, otherIssues, details } };
 }
 
 /** The activity's answers as text, e.g. "Done, Other (Description: …; Issues: …)". */
@@ -303,4 +412,17 @@ export function subAnswersRichText(list = []) {
     richText.push({ text: ` ${answersOnly(s)}` });
   });
   return { richText };
+}
+
+/** "Screening (25-12-2026): called twice" for one answer's detail. */
+const detailLine = (d) => `${d.answer}${d.date ? ` (${formatDate(d.date)})` : ''}${d.description ? `: ${d.description}` : ''}`;
+
+/**
+ * Follow-up: the date / description of every ticked answer, one per line, e.g.
+ * "Screening (25-12-2026): called twice" and "Eye test - Normal (26-12-2026)". '' when there are none.
+ */
+export function answerDetailsText(entry, sep = '\n') {
+  const lines = (entry?.activityAnswers?.details || []).map(detailLine);
+  for (const s of entry?.subAnswers || []) for (const d of s.details || []) lines.push(`${s.name} - ${detailLine(d)}`);
+  return lines.join(sep);
 }

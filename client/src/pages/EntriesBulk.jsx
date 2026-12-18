@@ -3,6 +3,7 @@ import { Avatar, StatTiles } from '../components/RichTable';
 import PageHeader from '../components/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import { confirmDialog } from '../components/Confirm';
 import { api, qs, toInputDate, todayInput } from '../api';
 import { useAuth } from '../auth/AuthContext';
@@ -11,7 +12,7 @@ import NotAvailable from '../components/NotAvailable';
 import Alert from '../components/Alert';
 import { groupByCategory, isMovedActivity } from '../categories';
 import { activityAllowed, allowedInJamiat, jamiatIdsFor } from '../access';
-import { activityRules, breaksRules, pickAnswer } from '../components/SubActivities';
+import { activityAnswerModes, activityRules, AnswerDetailsInput, breaksRules, pickAnswer, toDetailBody, toDetailState } from '../components/SubActivities';
 import { textMode } from '../fieldRules';
 
 /**
@@ -35,6 +36,7 @@ const BULK = {
     ],
     extraDates: false,
     noFuture: false,
+    answerDetails: true, // date / description per ticked answer (as the Super Admin set for each answer)
   },
   report: {
     title: 'Report',
@@ -55,6 +57,7 @@ function toDraft(cfg, row, defaultDate) {
   return {
     date: e ? toInputDate(e[cfg.dateField]) : toInputDate(defaultDate),
     answers: e?.activityAnswers?.answers || [],
+    details: toDetailState(e?.activityAnswers?.details),
     ...Object.fromEntries(cfg.texts.map((t) => [t.key, e?.[t.key] || ''])),
     extras: (e?.extraActivities || []).map((x) => ({ name: x.name, date: toInputDate(x.date) })),
   };
@@ -64,6 +67,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const cleanExtras = (list) => list.map((x) => ({ name: x.name.trim(), date: x.date || '' })).filter((x) => x.name || x.date);
 const comparable = (cfg, d) => ({
   ...d,
+  // Only the ticked answers' details count (unticked answers' boxes are not saved).
+  details: toDetailBody(d.answers, d.details).filter((x) => x.date || x.description.trim()).map((x) => ({ ...x, description: x.description.trim() })),
   ...Object.fromEntries(cfg.texts.map((t) => [t.key, d[t.key].trim()])),
   extras: cleanExtras(d.extras),
 });
@@ -132,7 +137,9 @@ function AnswerSelect({ options, rules, value, onChange, disabled }) {
         </span>
         <span className="text-xs text-slate-400">▾</span>
       </button>
-      {open && (
+      {/* Rendered on <body>: a transformed / blurred page container would otherwise shift a fixed list. */}
+      {open &&
+        createPortal(
         <ul
           ref={listRef}
           role="listbox"
@@ -154,8 +161,9 @@ function AnswerSelect({ options, rules, value, onChange, disabled }) {
             </li>
           ))}
           {!all.length && <li className="px-3 py-2 text-slate-400">This activity has no answers</li>}
-        </ul>
-      )}
+        </ul>,
+          document.body
+        )}
     </div>
   );
 }
@@ -297,6 +305,7 @@ export default function EntriesBulk({ kind }) {
         entry: row.entry?._id || null,
         [cfg.dateField]: d.date,
         answers: d.answers,
+        ...(cfg.answerDetails ? { answerDetails: toDetailBody(d.answers, d.details) } : {}),
         ...Object.fromEntries(cfg.texts.map((t) => [t.key, d[t.key]])),
         extraActivities: cleanExtras(d.extras).map((x) => (cfg.extraDates ? x : { name: x.name })),
       };
@@ -322,6 +331,7 @@ export default function EntriesBulk({ kind }) {
   const rows = data ? data.rows.filter((r) => !term || r.jamaat.name.toLowerCase().includes(term)) : [];
   const answerOptions = data ? data.activity.answers.map((a) => a.text) : [];
   const answerRules = activityRules(data ? data.activity.answers : []);
+  const answerModes = activityAnswerModes(data?.activity);
   // Date setting of the activity: required (default), optional or hidden (no date column).
   const dateMode = data?.activity.dateMode || 'required';
   const showDate = dateMode !== 'hidden';
@@ -492,6 +502,16 @@ export default function EntriesBulk({ kind }) {
                       )}
                       <td className="td">
                         <AnswerSelect options={answerOptions} rules={answerRules} value={d.answers} disabled={locked} onChange={(v) => setField(id, 'answers', v)} />
+                        {cfg.answerDetails && (
+                          <AnswerDetailsInput
+                            compact
+                            disabled={locked}
+                            answers={d.answers}
+                            modes={answerModes}
+                            value={d.details || {}}
+                            onChange={(v) => setField(id, 'details', v)}
+                          />
+                        )}
                       </td>
                       {textCols.map((t) => {
                         const mode = textMode(data.activity, t.key, d.answers);

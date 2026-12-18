@@ -28,6 +28,8 @@ export const KINDS = {
     ],
     extrasHaveDate: false,
     extrasHint: 'Extra activities that can be done with this event',
+    // Ticked answers may have their own date and description (per the answer's settings).
+    answerDetails: true,
     noFutureDate: false,
     exportName: 'Follow_Up.xlsx',
   },

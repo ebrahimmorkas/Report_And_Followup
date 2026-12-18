@@ -19,6 +19,8 @@ const newSub = (s = {}) => ({
   combinable: [...(s.combinable || [])],
   // Combinable answer -> answers it goes with (missing = goes with all, also answers added later).
   combineRules: Object.fromEntries((s.combineRules || []).map((r) => [r.answer, [...(r.with || [])]])),
+  // Follow-up: answer -> { dateMode, descriptionMode } (missing = both hidden).
+  answerModes: Object.fromEntries((s.answerModes || []).map((m) => [m.answer, { dateMode: m.dateMode, descriptionMode: m.descriptionMode }])),
   draft: '',
   draftCombinable: false,
 });
@@ -80,7 +82,8 @@ function SubActivityEditor({ list, onChange }) {
   const removeAnswer = (s, a) => {
     const { [a]: _, ...rules } = s.combineRules;
     for (const k of Object.keys(rules)) rules[k] = rules[k].filter((x) => x !== a);
-    update(s.key, { answers: s.answers.filter((x) => x !== a), combinable: s.combinable.filter((x) => x !== a), combineRules: rules });
+    const { [a]: __, ...modes } = s.answerModes;
+    update(s.key, { answers: s.answers.filter((x) => x !== a), combinable: s.combinable.filter((x) => x !== a), combineRules: rules, answerModes: modes });
   };
   const setRule = (s, a, list) => {
     const { [a]: _, ...rules } = s.combineRules;
@@ -197,6 +200,9 @@ const newAnswer = (a = {}) => ({
   combinable: Boolean(a.combinable),
   // Keys of the answers it goes with, or null = all (filled in by answerRows from the saved texts).
   combinesWith: null,
+  // Follow-up: the JC's own date / description box for this answer.
+  dateMode: a.dateMode || 'hidden',
+  descriptionMode: a.descriptionMode || 'hidden',
 });
 
 /** Saved activity answers -> editor rows; combine lists (saved as texts) point to the rows' keys. */
@@ -212,11 +218,13 @@ function answerRows(saved = []) {
 
 /** Editor rows -> request body (combine lists as answer texts; null = goes with all). */
 const answerBody = (rows) =>
-  rows.map(({ _id, text, description, combinable, combinesWith }) => ({
+  rows.map(({ _id, text, description, combinable, combinesWith, dateMode, descriptionMode }) => ({
     _id,
     text,
     description,
     combinable,
+    dateMode,
+    descriptionMode,
     combinesWith: combinable && combinesWith ? rows.filter((r) => combinesWith.includes(r.key)).map((r) => r.text.trim()) : null,
   }));
 
@@ -448,6 +456,81 @@ function TextBoxRules({ form, answers, value, onChange }) {
   );
 }
 
+const HIDDEN_PAIR = { dateMode: 'hidden', descriptionMode: 'hidden' };
+
+/** Two Required / Optional / Hidden selects (date, description) for one answer. */
+function AnswerModeRow({ label, value = HIDDEN_PAIR, onChange }) {
+  const on = value.dateMode !== 'hidden' || value.descriptionMode !== 'hidden';
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <span className={`min-w-0 flex-1 truncate ${on ? 'font-medium text-slate-800' : 'text-slate-600'}`} title={label}>{label}</span>
+      {[['dateMode', 'Date'], ['descriptionMode', 'Description']].map(([key, text]) => (
+        <label key={key} className="flex items-center gap-1.5 text-xs text-slate-500">
+          {text}
+          <select
+            className={`input !w-32 !py-1 ${value[key] !== 'hidden' ? 'border-brand-400' : ''}`}
+            value={value[key]}
+            onChange={(e) => onChange({ ...value, [key]: e.target.value })}
+          >
+            {Object.entries(MODE_LABEL).map(([m, l]) => (
+              <option key={m} value={m}>{l}</option>
+            ))}
+          </select>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Follow-up only: for each answer (the activity's and its sub activities'), whether the JC gets a date box
+ * and a description box for it when the answer is ticked. Hidden by default.
+ */
+function AnswerDetailRules({ answers, subs, onAnswers, onSubs }) {
+  const named = answers.filter((a) => a.text.trim());
+  const subList = subs.filter((s) => s.answers.length);
+  if (!named.length && !subList.length) return null;
+  return (
+    <div>
+      <div className="mb-2">
+        <div className="text-sm font-medium text-slate-700">Date and description for each answer (Follow-up)</div>
+        <div className="text-xs text-slate-500">
+          When the JC ticks an answer, they can get its own date box and description box. Hidden = no box for that answer
+          (anything already saved for it is kept).
+        </div>
+      </div>
+      <div className="space-y-3">
+        {named.length > 0 && (
+          <div className="space-y-1.5 rounded-md border border-slate-200 p-3">
+            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Activity answers</div>
+            {named.map((a) => (
+              <AnswerModeRow
+                key={a.key}
+                label={a.text.trim()}
+                value={{ dateMode: a.dateMode, descriptionMode: a.descriptionMode }}
+                onChange={(v) => onAnswers(answers.map((x) => (x.key === a.key ? { ...x, ...v } : x)))}
+              />
+            ))}
+          </div>
+        )}
+        {subList.map((s) => (
+          <div key={s.key} className="space-y-1.5 rounded-md border border-slate-200 p-3">
+            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{s.name.trim() || 'Sub activity'}</div>
+            {s.answers.map((a) => (
+              <AnswerModeRow
+                key={a}
+                label={a}
+                value={s.answerModes[a]}
+                onChange={(v) => onSubs(subs.map((x) => (x.key === s.key ? { ...x, answerModes: { ...x.answerModes, [a]: v } } : x)))}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ActivityForm({ initial, onSaved, onCancel }) {
   const [form, setForm] = useState({
     name: initial?.name || '',
@@ -486,6 +569,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
         answers: extra ? [...s.answers, draft] : s.answers,
         combinable: extra && s.draftCombinable ? [...s.combinable, draft] : s.combinable,
         combineRules: Object.entries(s.combineRules).map(([answer, w]) => ({ answer, with: w })),
+        answerModes: Object.entries(s.answerModes).map(([answer, m]) => ({ answer, ...m })),
       };
     });
     setBusy(true);
@@ -577,6 +661,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
       <AnswerEditor list={answers} onChange={setAnswers} />
       <TextBoxRules form={form} answers={answers} value={textRules} onChange={setTextRules} />
       <SubActivityEditor list={subs} onChange={setSubs} />
+      {form.showInFollowUp && <AnswerDetailRules answers={answers} subs={subs} onAnswers={setAnswers} onSubs={setSubs} />}
       <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
         <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
         <button className="btn-primary" disabled={busy}>{busy ? 'Saving…' : initial ? 'Update' : 'Create'}</button>

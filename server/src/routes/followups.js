@@ -1,7 +1,7 @@
 import FollowUp from '../models/FollowUp.js';
 import { createEntryRouter, readExtras } from './entryRouter.js';
 import { entryCategory } from '../models/entryActivity.js';
-import { activityAnswersText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
+import { activityAnswersText, answerDetailsText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
 import { parseDateOnly, formatDate } from '../utils/dates.js';
 
 function readText(body, key, label) {
@@ -42,6 +42,7 @@ export const followUpSnapshot = (d) => ({
   'In Place Of': d.inPlaceOf?.name || '',
   'Activity Answers': activityAnswersText(d.activityAnswers),
   'Sub Activities': subAnswersText(d.subAnswers, ' | '),
+  'Answer Details': answerDetailsText(d, ' | '),
   'Planned Date': formatDate(d.plannedDate),
   Description: d.description || '',
   Issues: d.issues || '',
@@ -56,6 +57,8 @@ export const followUpConfig = {
   dateField: 'plannedDate',
   dateModeField: 'followUpDateMode',
   textFields: ['description', 'issues'],
+  // Ticked answers may have their own date and description (Activity answer settings).
+  answerDetails: true,
   dateRequired: 'Enter the date on which it will be done',
   readPayload,
   snapshot: followUpSnapshot,
@@ -69,6 +72,7 @@ export const followUpConfig = {
     { header: 'Planned Date', key: 'date', width: 15 },
     { header: 'Activity Answers', key: 'activityAnswers', width: 35 },
     { header: 'Sub Activities', key: 'subAnswers', width: 45 },
+    { header: 'Answer Details', key: 'answerDetails', width: 45 },
     { header: 'Description', key: 'description', width: 40 },
     { header: 'Issues', key: 'issues', width: 40 },
     { header: 'Extra Activities', key: 'extras', width: 40 },
@@ -84,6 +88,7 @@ export const followUpConfig = {
     inPlaceOf: d.inPlaceOf?.name || '',
     activityAnswers: activityAnswersText(d.activityAnswers),
     subAnswers: subAnswersRichText(d.subAnswers),
+    answerDetails: answerDetailsText(d),
     date: formatDate(d.plannedDate),
     issues: d.issues,
     description: d.description,

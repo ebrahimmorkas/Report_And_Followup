@@ -2,6 +2,16 @@ import mongoose from 'mongoose';
 
 const { ObjectId } = mongoose.Schema.Types;
 
+/** Follow-up only: the JC's own date and description for one ticked answer. */
+const answerDetailSchema = new mongoose.Schema(
+  {
+    answer: { type: String, trim: true },
+    date: { type: Date, default: null },
+    description: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
 /**
  * Activity fields shared by Report and Follow-up.
  *
@@ -30,6 +40,7 @@ export const activityFields = {
         other: { type: Boolean, default: false },
         otherDescription: { type: String, trim: true, default: '' },
         otherIssues: { type: String, trim: true, default: '' },
+        details: [answerDetailSchema],
       },
       { _id: false }
     ),
@@ -46,6 +57,7 @@ export const activityFields = {
       other: { type: Boolean, default: false },
       otherDescription: { type: String, trim: true, default: '' },
       otherIssues: { type: String, trim: true, default: '' },
+      details: [answerDetailSchema],
     },
   ],
   // Soft delete: entries are never removed from the database.

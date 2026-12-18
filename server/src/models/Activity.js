@@ -15,6 +15,16 @@ const textRuleSchema = new mongoose.Schema(
   { _id: false }
 );
 
+/** Follow-up only: whether a ticked answer gets its own date and description box. */
+const answerModeSchema = new mongoose.Schema(
+  {
+    answer: { type: String, trim: true },
+    dateMode: { type: String, enum: DATE_MODES, default: 'hidden' },
+    descriptionMode: { type: String, enum: DATE_MODES, default: 'hidden' },
+  },
+  { _id: false }
+);
+
 const activitySchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -33,6 +43,9 @@ const activitySchema = new mongoose.Schema(
         combinable: { type: Boolean, default: false },
         combinesWithAll: { type: Boolean, default: true },
         combinesWith: [{ type: String, trim: true }],
+        // Follow-up only: the JC's own date / description for this answer when it is ticked (default hidden).
+        dateMode: { type: String, enum: DATE_MODES, default: 'hidden' },
+        descriptionMode: { type: String, enum: DATE_MODES, default: 'hidden' },
       },
     ],
     // Optional sub activities, each with its own answers (same one-answer rule).
@@ -44,6 +57,8 @@ const activitySchema = new mongoose.Schema(
         answers: [{ type: String, trim: true }],
         combinable: [{ type: String, trim: true }],
         combineRules: [{ _id: false, answer: { type: String, trim: true }, with: [{ type: String, trim: true }] }],
+        // Follow-up only: date / description boxes per answer (answers not listed here: both hidden).
+        answerModes: [answerModeSchema],
       },
     ],
     // Main date of entries of this activity: required (default), optional, or hidden (no date box; dates saved

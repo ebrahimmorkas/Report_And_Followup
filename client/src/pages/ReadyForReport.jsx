@@ -14,7 +14,7 @@ import { hasAccess } from '../access';
 import { useLive } from '../live';
 import { usePortal } from '../hooks';
 import NotAvailable, { EmptyState } from '../components/NotAvailable';
-import { ActivityAnswersInput, SubAnswersInput, SubAnswersLink, toActivityAnswerBody, toActivityAnswerState, toAnswerBody } from '../components/SubActivities';
+import { ActivityAnswersInput, SubAnswersInput, SubAnswersLink, toActivityAnswerBody, toActivityAnswerState, toAnswerBody, answersSummaryText } from '../components/SubActivities';
 
 /** Tells the sidebar to refresh its "Ready for Report" count. */
 export const notifyReadyChanged = () => window.dispatchEvent(new Event('ready:changed'));
@@ -43,7 +43,8 @@ function ActivityCell({ item }) {
 function MoveForm({ item, onSaved, onCancel }) {
   const today = todayInput();
   const [date, setDate] = useState(toInputDate(item.plannedDate));
-  const [remarks, setRemarks] = useState('');
+  // Remarks start with the follow-up's answers and their dates / descriptions (the JC can change them).
+  const [remarks, setRemarks] = useState(() => answersSummaryText(item).slice(0, 2000));
   // Sub activity answers start empty: the JC answers them for the report.
   const [subState, setSubState] = useState({});
   const [mainState, setMainState] = useState(() => toActivityAnswerState(null));

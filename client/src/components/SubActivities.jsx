@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Modal from './Modal';
+import { fmtDate, toInputDate } from '../api';
 
 /**
  * Legacy answer: no longer offered. Old entries that have it keep it (with its Description and Issues)
@@ -36,6 +37,12 @@ export const activityRules = (answers = []) =>
     Object.fromEntries(answers.filter((a) => a.combinable && a.combinesWithAll === false).map((a) => [a.text, a.combinesWith || []]))
   );
 
+const HIDDEN = 'hidden';
+
+/** Follow-up: answer -> { dateMode, descriptionMode } (answers not in the map get no date / description box). */
+const modesOf = (list = [], key = 'answer') =>
+  new Map(list.map((m) => [m[key], { dateMode: m.dateMode || HIDDEN, descriptionMode: m.descriptionMode || HIDDEN }]));
+
 /**
  * Sub activities to show on an entry form: the activity's current ones, plus sub activities / answers the
  * Super Admin removed later but this entry already has saved (marked "removed", still kept on save).
@@ -46,13 +53,14 @@ function definitions(subActivities = [], saved = []) {
     name: s.name,
     answers: [...s.answers],
     rules: subRules(s),
+    modes: modesOf(s.answerModes),
     removed: new Set(),
     other: false,
   }));
   for (const p of saved) {
     let def = defs.find((d) => d.id === String(p.subActivity));
     if (!def) {
-      def = { id: String(p.subActivity), name: p.name, answers: [], rules: makeRules(), removed: new Set(), gone: true, other: false };
+      def = { id: String(p.subActivity), name: p.name, answers: [], rules: makeRules(), modes: new Map(), removed: new Set(), gone: true, other: false };
       defs.push(def);
     }
     if (p.other) def.other = true;
@@ -66,14 +74,27 @@ function definitions(subActivities = [], saved = []) {
   return defs;
 }
 
-const empty = { answers: [], other: false, otherDescription: '', otherIssues: '' };
-const toOne = (s) => ({ answers: [...(s.answers || [])], other: Boolean(s.other), otherDescription: s.otherDescription || '', otherIssues: s.otherIssues || '' });
+const empty = { answers: [], other: false, otherDescription: '', otherIssues: '', details: {} };
+/** Saved details [{ answer, date, description }] -> { [answer]: { date: 'YYYY-MM-DD', description } }. */
+export const toDetailState = (list = []) =>
+  Object.fromEntries((list || []).map((d) => [d.answer, { date: toInputDate(d.date), description: d.description || '' }]));
+/** Detail state of the ticked answers -> request body. */
+export const toDetailBody = (answers, details = {}) =>
+  answers.map((answer) => ({ answer, date: details[answer]?.date || '', description: details[answer]?.description || '' }));
+const toOne = (s) => ({
+  answers: [...(s.answers || [])],
+  other: Boolean(s.other),
+  otherDescription: s.otherDescription || '',
+  otherIssues: s.otherIssues || '',
+  details: toDetailState(s.details),
+});
 const hasAny = (v) => v && (v.answers.length || v.other);
 const oneBody = (v) => ({
   answers: v.answers,
   other: v.other,
   otherDescription: v.other ? v.otherDescription : '',
   otherIssues: v.other ? v.otherIssues : '',
+  details: toDetailBody(v.answers, v.details),
 });
 
 /** Saved sub activity answers -> form state keyed by sub activity id. */
@@ -120,7 +141,7 @@ const withTitle = (a, answers, rules) => {
  * are tick boxes that can go with any answer. A legacy "Other" (with Description + Issues) is shown only when
  * this entry already had it.
  */
-function AnswerCard({ title, badge, answers, rules = makeRules(), removed = new Set(), showOther = false, value, onChange }) {
+function AnswerCard({ title, badge, answers, rules = makeRules(), modes = new Map(), removed = new Set(), showOther = false, value, onChange }) {
   const v = { ...empty, ...value };
   const update = (patch) => onChange({ ...v, ...patch });
   const normal = answers.filter((a) => !rules.has(a));
@@ -169,6 +190,7 @@ function AnswerCard({ title, badge, answers, rules = makeRules(), removed = new 
           </label>
         </div>
       )}
+      <AnswerDetailsInput answers={v.answers} modes={modes} value={v.details || {}} onChange={(details) => update({ details })} />
       {tooMany && (
         <p className="mt-2 text-xs text-amber-700">
           This entry has answers ticked from before that cannot be picked together now. Click an answer to keep it and drop
@@ -191,6 +213,92 @@ function AnswerCard({ title, badge, answers, rules = makeRules(), removed = new 
   );
 }
 
+const optional = <span className="font-normal text-slate-400">(optional)</span>;
+
+/**
+ * Follow-up: a date and / or description box for each ticked answer whose settings show them
+ * (set by the Super Admin per answer: required / optional / hidden).
+ */
+export function AnswerDetailsInput({ answers, modes, value, onChange, compact = false, disabled = false }) {
+  const shown = answers
+    .map((a) => ({ answer: a, ...(modes.get(a) || {}) }))
+    .filter((m) => (m.dateMode && m.dateMode !== HIDDEN) || (m.descriptionMode && m.descriptionMode !== HIDDEN));
+  if (!shown.length) return null;
+  const set = (answer, patch) => onChange({ ...value, [answer]: { date: '', description: '', ...value[answer], ...patch } });
+  return (
+    <fieldset disabled={disabled} className={compact ? 'mt-1 space-y-1' : 'mt-3 space-y-2 border-t border-slate-100 pt-2'}>
+      {shown.map((m) => {
+        const d = value[m.answer] || {};
+        const hasDate = m.dateMode && m.dateMode !== HIDDEN;
+        const hasDesc = m.descriptionMode && m.descriptionMode !== HIDDEN;
+        if (compact) {
+          return (
+            <div key={m.answer} className="rounded border border-slate-200 p-1">
+              <div className="truncate text-xs font-medium text-slate-600" title={m.answer}>{m.answer}</div>
+              {hasDate && (
+                <input
+                  type="date"
+                  className="input mt-1 !py-1 text-xs"
+                  title={`Date for ${m.answer}${m.dateMode === 'required' ? ' (required)' : ''}`}
+                  value={d.date || ''}
+                  required={m.dateMode === 'required'}
+                  onChange={(e) => set(m.answer, { date: e.target.value })}
+                />
+              )}
+              {hasDesc && (
+                <textarea
+                  className="input mt-1 !py-1 text-xs"
+                  rows={1}
+                  maxLength={2000}
+                  placeholder={`Description${m.descriptionMode === 'required' ? ' *' : ''}`}
+                  value={d.description || ''}
+                  required={m.descriptionMode === 'required'}
+                  onChange={(e) => set(m.answer, { description: e.target.value })}
+                />
+              )}
+            </div>
+          );
+        }
+        return (
+          <div key={m.answer} className="grid gap-2 sm:grid-cols-[10rem_11rem_1fr] sm:items-start">
+            <div className="pt-1 text-sm font-medium text-slate-700">{m.answer}</div>
+            {hasDate ? (
+              <div>
+                <label className="text-xs text-slate-500">Date {m.dateMode === 'required' ? '*' : optional}</label>
+                <input
+                  type="date"
+                  className="input"
+                  value={d.date || ''}
+                  required={m.dateMode === 'required'}
+                  onChange={(e) => set(m.answer, { date: e.target.value })}
+                />
+              </div>
+            ) : (
+              <div className="hidden sm:block" />
+            )}
+            {hasDesc && (
+              <div>
+                <label className="text-xs text-slate-500">Description {m.descriptionMode === 'required' ? '*' : optional}</label>
+                <textarea
+                  className="input"
+                  rows={2}
+                  maxLength={2000}
+                  value={d.description || ''}
+                  required={m.descriptionMode === 'required'}
+                  onChange={(e) => set(m.answer, { description: e.target.value })}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/** Date / description modes of the activity's own answers (Follow-up). */
+export const activityAnswerModes = (activity) => modesOf(activity?.answers || [], 'text');
+
 /** The activity's own answers as { answers, rules, removed } for an answer list. */
 export function activityAnswerDefs(activity, saved = null) {
   const current = (activity?.answers || []).map((a) => a.text);
@@ -203,7 +311,7 @@ export function activityAnswerDefs(activity, saved = null) {
  * activity has predefined answers, or this entry already has some saved. JCs never see the answer descriptions.
  * @param {{ activity: any, saved?: any, value: object, onChange: (v: object) => void }} props
  */
-export function ActivityAnswersInput({ activity, saved = null, value, onChange }) {
+export function ActivityAnswersInput({ activity, saved = null, value, onChange, withDetails = false }) {
   const { answers, rules, removed } = activityAnswerDefs(activity, saved);
   if (!answers.length && !saved?.other) return null;
   return (
@@ -212,7 +320,15 @@ export function ActivityAnswersInput({ activity, saved = null, value, onChange }
         <div className="text-sm font-medium text-slate-700">Answers</div>
         <div className="text-xs text-slate-500">Optional. Pick one answer{rules.size ? '; the tick boxes can be added to it' : ''}.</div>
       </div>
-      <AnswerCard answers={answers} rules={rules} removed={removed} showOther={Boolean(saved?.other)} value={value} onChange={onChange} />
+      <AnswerCard
+        answers={answers}
+        rules={rules}
+        modes={withDetails ? activityAnswerModes(activity) : undefined}
+        removed={removed}
+        showOther={Boolean(saved?.other)}
+        value={value}
+        onChange={onChange}
+      />
     </div>
   );
 }
@@ -221,7 +337,7 @@ export function ActivityAnswersInput({ activity, saved = null, value, onChange }
  * JC input: for each sub activity, pick one answer plus any combinable ones (all optional).
  * @param {{ subActivities: any[], saved?: any[], value: object, onChange: (v: object) => void }} props
  */
-export function SubAnswersInput({ subActivities, saved = [], value, onChange }) {
+export function SubAnswersInput({ subActivities, saved = [], value, onChange, withDetails = false }) {
   const defs = definitions(subActivities, saved);
   if (!defs.length) return null;
   return (
@@ -238,6 +354,7 @@ export function SubAnswersInput({ subActivities, saved = [], value, onChange }) 
             badge={d.gone ? 'removed from list' : ''}
             answers={d.answers}
             rules={d.rules}
+            modes={withDetails ? d.modes : undefined}
             removed={d.removed}
             showOther={d.other}
             value={value[d.id]}
@@ -260,6 +377,17 @@ function AnswerView({ title, a }) {
         ))}
         {a.other && <span className="badge bg-amber-50 text-amber-700">{OTHER_ANSWER}</span>}
       </div>
+      {(a.details || []).length > 0 && (
+        <div className="mt-2 space-y-1">
+          {a.details.map((d) => (
+            <div key={d.answer} className="rounded bg-slate-50 px-2 py-1">
+              <span className="font-medium">{d.answer}</span>
+              {d.date && <span className="ml-2 text-slate-500">{fmtDate(d.date)}</span>}
+              {d.description && <div className="whitespace-pre-wrap break-words text-slate-600">{d.description}</div>}
+            </div>
+          ))}
+        </div>
+      )}
       {a.other && (a.otherDescription || a.otherIssues) && (
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <div>
@@ -319,4 +447,18 @@ export function SubAnswersLink({ item }) {
       )}
     </>
   );
+}
+
+/**
+ * Follow-up answers as text (for the Remarks of a report made from "Ready for Report"): one line per
+ * ticked answer with its date and description, e.g. "Screening (25-12-2026): called twice".
+ */
+export function answersSummaryText(item) {
+  const line = (answer, details = []) => {
+    const d = details.find((x) => x.answer === answer);
+    return `${answer}${d?.date ? ` (${fmtDate(d.date)})` : ''}${d?.description ? `: ${d.description}` : ''}`;
+  };
+  const lines = (item?.activityAnswers?.answers || []).map((a) => line(a, item.activityAnswers.details));
+  for (const s of item?.subAnswers || []) for (const a of s.answers || []) lines.push(`${s.name} - ${line(a, s.details)}`);
+  return lines.join('\n');
 }

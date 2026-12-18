@@ -348,9 +348,11 @@ export function createEntryRouter(cfg) {
     // even if the Super Admin has since removed that sub activity / answer.
     const sameActivity = act.listed && existing && String(existing.activity) === String(act.listed._id);
     // Bulk cannot edit sub activity answers, so the ones it resends unchanged skip the one-answer rule.
-    const sub = readSubAnswers(body.subAnswers, act.listed || null, sameActivity ? existing.subAnswers : [], { keepUnchanged: Boolean(req.bulkKeepSub) });
+    // Follow-up: each ticked answer may also have its own date and description (per the answer's settings).
+    const details = Boolean(cfg.answerDetails);
+    const sub = readSubAnswers(body.subAnswers, act.listed || null, sameActivity ? existing.subAnswers : [], { keepUnchanged: Boolean(req.bulkKeepSub), details });
     if (sub.error) return { error: sub.error };
-    const main = readActivityAnswers(body.activityAnswers, act.listed || null, sameActivity ? existing.activityAnswers : null);
+    const main = readActivityAnswers(body.activityAnswers, act.listed || null, sameActivity ? existing.activityAnswers : null, { details });
     if (main.error) return { error: main.error };
 
     // Text boxes follow the activity's settings and the picked answers (a new activity: its "in place of" one).
@@ -620,6 +622,8 @@ export function createEntryRouter(cfg) {
             // "Other" (and its text) and sub activity answers already on the entry are kept.
             activityAnswers: {
               answers: row.answers || [],
+              // Follow-up: date / description of the ticked answers.
+              details: row.answerDetails,
               other: Boolean(prev?.other),
               otherDescription: prev?.otherDescription || '',
               otherIssues: prev?.otherIssues || '',
@@ -630,6 +634,7 @@ export function createEntryRouter(cfg) {
               other: x.other,
               otherDescription: x.otherDescription,
               otherIssues: x.otherIssues,
+              details: (x.details || []).map((d) => ({ answer: d.answer, date: d.date ? d.date.toISOString().slice(0, 10) : '', description: d.description })),
             })),
           };
           const rowReq = Object.create(req);

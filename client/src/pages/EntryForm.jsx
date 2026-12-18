@@ -220,6 +220,7 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
           saved={sameAsSaved ? initial.activityAnswers : null}
           value={mainState}
           onChange={setMainState}
+          withDetails={Boolean(cfg.answerDetails)}
         />
       )}
 
@@ -229,6 +230,7 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
           saved={sameAsSaved ? initial.subAnswers || [] : []}
           value={subState}
           onChange={setSubState}
+          withDetails={Boolean(cfg.answerDetails)}
         />
       )}
 
