@@ -349,10 +349,12 @@ export function createEntryRouter(cfg) {
     const sameActivity = act.listed && existing && String(existing.activity) === String(act.listed._id);
     // Bulk cannot edit sub activity answers, so the ones it resends unchanged skip the one-answer rule.
     // Follow-up: each ticked answer may also have its own date and description (per the answer's settings).
+    // Both tabs: other answer rows (in place of another answer) per the answer's settings; Report: no future dates.
     const details = Boolean(cfg.answerDetails);
-    const sub = readSubAnswers(body.subAnswers, act.listed || null, sameActivity ? existing.subAnswers : [], { keepUnchanged: Boolean(req.bulkKeepSub), details });
+    const noFuture = module === 'report';
+    const sub = readSubAnswers(body.subAnswers, act.listed || null, sameActivity ? existing.subAnswers : [], { keepUnchanged: Boolean(req.bulkKeepSub), details, noFuture });
     if (sub.error) return { error: sub.error };
-    const main = readActivityAnswers(body.activityAnswers, act.listed || null, sameActivity ? existing.activityAnswers : null, { details });
+    const main = readActivityAnswers(body.activityAnswers, act.listed || null, sameActivity ? existing.activityAnswers : null, { details, noFuture });
     if (main.error) return { error: main.error };
     // Remarks (listed activities only; not linked to the answers). Report: remark dates cannot be in the future.
     const rem = readRemarks(body, act.listed || null, sameActivity ? existing : null, {
@@ -599,6 +601,7 @@ export function createEntryRouter(cfg) {
       });
     });
 
+    const dayOf = (d) => (d ? d.toISOString().slice(0, 10) : '');
     /** Sub activity answers / remarks already on an entry, resent unchanged (Bulk cannot edit them). */
     const keepSub = (list) =>
       (list || []).map((x) => ({
@@ -607,7 +610,12 @@ export function createEntryRouter(cfg) {
         other: x.other,
         otherDescription: x.otherDescription,
         otherIssues: x.otherIssues,
-        details: (x.details || []).map((d) => ({ answer: d.answer, date: d.date ? d.date.toISOString().slice(0, 10) : '', description: d.description })),
+        details: (x.details || []).map((d) => ({
+          answer: d.answer,
+          date: dayOf(d.date),
+          description: d.description,
+          others: (d.others || []).map((o) => ({ text: o.text, inPlaceOf: o.inPlaceOf, date: dayOf(o.date) })),
+        })),
       }));
 
     router.post('/bulk', jcOnly, async (req, res) => {
@@ -654,7 +662,7 @@ export function createEntryRouter(cfg) {
             // "Other" (and its text) and sub activity answers already on the entry are kept.
             activityAnswers: {
               answers: row.answers || [],
-              // Follow-up: date / description of the ticked answers.
+              // Date / description of the ticked answers (Follow-up) and their other answer rows (both tabs).
               details: row.answerDetails,
               other: Boolean(prev?.other),
               otherDescription: prev?.otherDescription || '',

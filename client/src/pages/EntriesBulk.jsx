@@ -37,6 +37,7 @@ const BULK = {
     extraDates: false,
     noFuture: false,
     answerDetails: true, // date / description per ticked answer (as the Super Admin set for each answer)
+    otherDateLabel: 'Planned date', // date of an other answer row (in place of another answer)
   },
   report: {
     title: 'Report',
@@ -48,6 +49,7 @@ const BULK = {
     texts: [{ key: 'remarks', label: 'Notes' }],
     extraDates: true, // every extra activity needs a name and a date
     noFuture: true, // "report = event completed"
+    otherDateLabel: 'Date',
   },
 };
 
@@ -70,7 +72,7 @@ const cleanExtras = (list) => list.map((x) => ({ name: x.name.trim(), date: x.da
 /** Details of the ticked answers that have something filled in (for change detection). */
 const filledDetails = (answers, details) =>
   toDetailBody(answers, details)
-    .filter((x) => x.date || x.description.trim())
+    .filter((x) => x.date || x.description.trim() || x.others.length)
     .map((x) => ({ ...x, description: x.description.trim() }));
 
 const comparable = (cfg, d) => ({
@@ -314,7 +316,8 @@ export default function EntriesBulk({ kind }) {
         entry: row.entry?._id || null,
         [cfg.dateField]: d.date,
         answers: d.answers,
-        ...(cfg.answerDetails ? { answerDetails: toDetailBody(d.answers, d.details) } : {}),
+        // Follow-up: date / description of the ticked answers; both tabs: their other answer rows.
+        answerDetails: toDetailBody(d.answers, d.details),
         // Remarks of the activity (with their dates / descriptions, in both tabs).
         remarks: d.remarks,
         remarkDetails: toDetailBody(d.remarks, d.remarkDetails),
@@ -343,7 +346,8 @@ export default function EntriesBulk({ kind }) {
   const rows = data ? data.rows.filter((r) => !term || r.jamaat.name.toLowerCase().includes(term)) : [];
   const answerOptions = data ? data.activity.answers.map((a) => a.text) : [];
   const answerRules = activityRules(data ? data.activity.answers : []);
-  const answerModes = activityAnswerModes(data?.activity);
+  // Report answers: only the other answer rows (no date / description per answer).
+  const answerModes = activityAnswerModes(data?.activity, Boolean(cfg.answerDetails));
   // Remarks column: only when the activity has remarks (or an entry already has some).
   const remarkOptions = data ? (data.activity.remarks || []).map((a) => a.text) : [];
   const remarkRules = activityRules(data ? data.activity.remarks || [] : []);
@@ -521,16 +525,17 @@ export default function EntriesBulk({ kind }) {
                       )}
                       <td className="td">
                         <AnswerSelect options={answerOptions} rules={answerRules} value={d.answers} disabled={locked} onChange={(v) => setField(id, 'answers', v)} />
-                        {cfg.answerDetails && (
-                          <AnswerDetailsInput
-                            compact
-                            disabled={locked}
-                            answers={d.answers}
-                            modes={answerModes}
-                            value={d.details || {}}
-                            onChange={(v) => setField(id, 'details', v)}
-                          />
-                        )}
+                        <AnswerDetailsInput
+                          compact
+                          disabled={locked}
+                          answers={d.answers}
+                          choices={answerOptions}
+                          modes={answerModes}
+                          value={d.details || {}}
+                          maxDate={cfg.noFuture ? todayInput() : undefined}
+                          otherDateLabel={cfg.otherDateLabel}
+                          onChange={(v) => setField(id, 'details', v)}
+                        />
                       </td>
                       {showRemarks && (
                         <td className="td">
@@ -546,7 +551,9 @@ export default function EntriesBulk({ kind }) {
                             compact
                             disabled={locked}
                             answers={d.remarks}
+                            choices={remarkOptions}
                             modes={remarkModes}
+                            otherDateLabel={cfg.otherDateLabel}
                             value={d.remarkDetails || {}}
                             maxDate={cfg.noFuture ? todayInput() : undefined}
                             onChange={(v) => setField(id, 'remarkDetails', v)}

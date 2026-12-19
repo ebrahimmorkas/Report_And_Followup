@@ -1,7 +1,7 @@
 import Report from '../models/Report.js';
 import { createEntryRouter, readExtras } from './entryRouter.js';
 import { entryCategory } from '../models/entryActivity.js';
-import { activityAnswersText, remarkDetailsText, remarksRichText, remarksText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
+import { activityAnswersText, answerDetailsText, remarkDetailsText, remarksRichText, remarksText, subAnswersRichText, subAnswersText } from '../utils/subActivities.js';
 import { parseDateOnly, todayString, formatDate } from '../utils/dates.js';
 
 /** Message when the conducted date is required (activity date setting) but missing. */
@@ -44,6 +44,7 @@ export const reportSnapshot = (d) => ({
   'In Place Of': d.inPlaceOf?.name || '',
   'Activity Answers': activityAnswersText(d.activityAnswers),
   'Sub Activities': subAnswersText(d.subAnswers, ' | '),
+  'Answer Details': answerDetailsText(d, ' | '),
   Remarks: remarksText(d),
   'Remark Details': remarkDetailsText(d, ' | '),
   'Conducted Date': formatDate(d.conductedDate),
@@ -72,6 +73,8 @@ export const reportConfig = {
     { header: 'Conducted Date', key: 'date', width: 15 },
     { header: 'Activity Answers', key: 'activityAnswers', width: 35 },
     { header: 'Sub Activities', key: 'subAnswers', width: 45 },
+    // Other answers typed for ticked answers (in place of another answer).
+    { header: 'Answer Details', key: 'answerDetails', width: 45 },
     { header: 'Remarks', key: 'pickedRemarks', width: 40 },
     { header: 'Remark Details', key: 'remarkDetails', width: 45 },
     { header: 'Extra Activities', key: 'extras', width: 40 },
@@ -88,6 +91,7 @@ export const reportConfig = {
     inPlaceOf: d.inPlaceOf?.name || '',
     activityAnswers: activityAnswersText(d.activityAnswers),
     subAnswers: subAnswersRichText(d.subAnswers),
+    answerDetails: answerDetailsText(d),
     pickedRemarks: remarksRichText(d),
     remarkDetails: remarkDetailsText(d),
     date: formatDate(d.conductedDate),

@@ -2,12 +2,25 @@ import mongoose from 'mongoose';
 
 const { ObjectId } = mongoose.Schema.Types;
 
-/** Follow-up only: the JC's own date and description for one ticked answer. */
+/**
+ * Details of one ticked answer: the JC's own date and description (Follow-up answers, and remarks), and
+ * other answers typed for it (Report and Follow-up), each "in place of" another answer of the same list.
+ * An other answer is shown with its In place of answer but never counted as that answer.
+ */
 const answerDetailSchema = new mongoose.Schema(
   {
     answer: { type: String, trim: true },
     date: { type: Date, default: null },
     description: { type: String, trim: true, default: '' },
+    others: [
+      {
+        _id: false,
+        text: { type: String, trim: true },
+        inPlaceOf: { type: String, trim: true },
+        // Follow-up: planned date; Report: date (not in the future). Optional.
+        date: { type: Date, default: null },
+      },
+    ],
   },
   { _id: false }
 );

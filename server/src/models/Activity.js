@@ -21,6 +21,8 @@ const answerModeSchema = new mongoose.Schema(
     answer: { type: String, trim: true },
     dateMode: { type: String, enum: DATE_MODES, default: 'hidden' },
     descriptionMode: { type: String, enum: DATE_MODES, default: 'hidden' },
+    // Report and Follow-up: rows of "other answer + in place of + date" when this answer is ticked.
+    otherMode: { type: String, enum: DATE_MODES, default: 'hidden' },
   },
   { _id: false }
 );
@@ -36,6 +38,9 @@ const answerItemSchema = new mongoose.Schema({
   // Activity answers: Follow-up only. Remarks: Follow-up and Report.
   dateMode: { type: String, enum: DATE_MODES, default: 'hidden' },
   descriptionMode: { type: String, enum: DATE_MODES, default: 'hidden' },
+  // Report and Follow-up: when ticked, the JC can type other answers, each "in place of" another answer
+  // of this list, with an optional date (e.g. for an answer "Any other answer").
+  otherMode: { type: String, enum: DATE_MODES, default: 'hidden' },
 });
 
 /** A sub activity's remarks: same rules as its answers (pick one, combinable ones, date / description). */
@@ -72,7 +77,7 @@ const activitySchema = new mongoose.Schema(
         answers: [{ type: String, trim: true }],
         combinable: [{ type: String, trim: true }],
         combineRules: [{ _id: false, answer: { type: String, trim: true }, with: [{ type: String, trim: true }] }],
-        // Follow-up only: date / description boxes per answer (answers not listed here: both hidden).
+        // Date / description boxes (Follow-up only) and other answer rows per answer (answers not listed: all hidden).
         answerModes: [answerModeSchema],
         // The sub activity's own remarks.
         remarks: { type: remarkGroupSchema, default: () => ({}) },

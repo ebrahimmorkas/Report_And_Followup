@@ -103,14 +103,14 @@ function MoveForm({ item, onSaved, onCancel }) {
       )}
 
       {!item.customActivity && item.activity && (
-        <ActivityAnswersInput activity={item.activity} value={mainState} onChange={setMainState} />
+        <ActivityAnswersInput activity={item.activity} value={mainState} onChange={setMainState} maxDate={today} otherDateLabel="Date" />
       )}
 
       {!item.customActivity && item.activity?.subActivities?.length > 0 && (
-        <SubAnswersInput subActivities={item.activity.subActivities} value={subState} onChange={setSubState} />
+        <SubAnswersInput subActivities={item.activity.subActivities} value={subState} onChange={setSubState} maxDate={today} otherDateLabel="Date" />
       )}
 
-      {!item.customActivity && item.activity && <RemarksInput activity={item.activity} value={remarkState} onChange={setRemarkState} maxDate={today} />}
+      {!item.customActivity && item.activity && <RemarksInput activity={item.activity} value={remarkState} onChange={setRemarkState} maxDate={today} otherDateLabel="Date" />}
 
       {remarksMode !== 'hidden' && (
       <div>

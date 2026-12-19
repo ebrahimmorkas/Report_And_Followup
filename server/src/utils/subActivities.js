@@ -95,17 +95,23 @@ function readAnswerGroup(item, where, noun) {
   return { group: { answers, combinable, combineRules, answerModes: modes.list } };
 }
 
-// ---------- Follow-up: date and description per ticked answer ----------
+// ---------- Per ticked answer: date, description and other answers ----------
 // The Super Admin sets, per answer, whether the JC sees a date box and a description box for it
+// (Follow-up answers, and remarks), and rows of other answers (Report and Follow-up): each row is a typed
+// answer "in place of" another answer of the same list, with an optional date
 // (required / optional / hidden; hidden by default).
 
 const HIDDEN = 'hidden';
 const MODE_TEXT = { required: 'Required', optional: 'Optional', hidden: 'Hidden' };
 
-/** One answer's modes from a body item: { dateMode, descriptionMode } (missing = hidden), or { error }. */
+export const MAX_OTHERS = 20;
+const MODE_KEYS = [['dateMode', 'Date'], ['descriptionMode', 'Description'], ['otherMode', 'Other answer']];
+const anyShown = (m) => MODE_KEYS.some(([k]) => (m?.[k] || HIDDEN) !== HIDDEN);
+
+/** One answer's modes from a body item: { dateMode, descriptionMode, otherMode } (missing = hidden), or { error }. */
 function readModePair(item, where) {
   const out = {};
-  for (const [key, label] of [['dateMode', 'Date'], ['descriptionMode', 'Description']]) {
+  for (const [key, label] of MODE_KEYS) {
     const v = item?.[key] ?? HIDDEN;
     if (!DATE_MODES.includes(v)) return { error: `${where}: ${label} - choose Required, Optional or Hidden` };
     out[key] = v;
@@ -113,7 +119,7 @@ function readModePair(item, where) {
   return out;
 }
 
-/** Sub activity answer modes: [{ answer, dateMode, descriptionMode }] for answers in the list; all-hidden ones dropped. */
+/** Sub activity answer modes: [{ answer, dateMode, descriptionMode, otherMode }] for answers in the list; all-hidden ones dropped. */
 function readAnswerModes(raw, answers, where) {
   const list = [];
   for (const item of raw) {
@@ -121,26 +127,67 @@ function readAnswerModes(raw, answers, where) {
     if (!answer || list.some((x) => x.answer === answer)) continue;
     const pair = readModePair(item, `${where}, answer "${answer}"`);
     if (pair.error) return pair;
-    if (pair.dateMode !== HIDDEN || pair.descriptionMode !== HIDDEN) list.push({ answer, ...pair });
+    if (anyShown(pair)) list.push({ answer, ...pair });
   }
   return { list };
 }
 
-/** " [date: Required, description: Optional]" for the audit log; '' when both hidden. */
+/** " [date: Required, description: Optional, other answer: Optional]" for the audit log; '' when all hidden. */
 function modesText(m) {
   const parts = [];
   if (m?.dateMode && m.dateMode !== HIDDEN) parts.push(`date: ${MODE_TEXT[m.dateMode]}`);
   if (m?.descriptionMode && m.descriptionMode !== HIDDEN) parts.push(`description: ${MODE_TEXT[m.descriptionMode]}`);
+  if (m?.otherMode && m.otherMode !== HIDDEN) parts.push(`other answer: ${MODE_TEXT[m.otherMode]}`);
   return parts.length ? ` [${parts.join(', ')}]` : '';
 }
 
+/** A date given in a body (YYYY-MM-DD or empty): { date } (null when empty) or { error }. */
+function readDate(v, noFuture, what) {
+  if (v === undefined || v === null || v === '') return { date: null };
+  const date = parseDateOnly(v);
+  if (!date) return { error: `invalid date for ${what}` };
+  if (noFuture && String(v).slice(0, 10) > todayString()) return { error: `the date for ${what} cannot be in the future` };
+  return { date };
+}
+
 /**
- * Validates the date / description the JC gave for each ticked answer (`answers`, already validated).
- * `modes` = Map(lowercase answer -> { dateMode, descriptionMode }); answers without one have no boxes.
- * Hidden boxes keep what was saved earlier (`saved` details). `relaxed` skips the Required check (Bulk
- * resending sub activity answers it cannot edit). Returns { details } or { error }.
+ * The other answer rows the JC gave for ticked `answer`: [{ text, inPlaceOf, date }].
+ * In place of is required and must be another answer of the list (`choices`), or what this row's answer
+ * already had saved. Empty rows are skipped. Returns { others } or { error }.
  */
-function readDetails(raw, answers, modes, saved = [], name, relaxed = false, noFuture = false) {
+function readOthers(raw, answer, choices, saved = [], mode, { name, relaxed, noFuture }) {
+  if (raw !== undefined && raw !== null && !Array.isArray(raw)) return { error: `${name}: invalid other answers for "${answer}"` };
+  const pickable = [...choices, ...saved.map((o) => o.inPlaceOf)].filter((a) => a && lower(a) !== lower(answer));
+  const others = [];
+  for (const o of raw || []) {
+    if (o !== null && typeof o !== 'object') return { error: `${name}: invalid other answers for "${answer}"` };
+    const text = clean(o?.text);
+    const place = clean(o?.inPlaceOf);
+    if (!text && !place && !o?.date) continue;
+    if (!text) return { error: `${name}: type the other answer for "${answer}"` };
+    if (text.length > 200) return { error: `${name}: other answer "${text.slice(0, 30)}…" is too long (max 200 characters)` };
+    if (!place) return { error: `${name}: choose "In place of" for the other answer "${text}"` };
+    if (lower(place) === lower(answer)) return { error: `${name}: the other answer "${text}" cannot be in place of "${answer}" itself` };
+    const inPlaceOf = pickable.find((a) => lower(a) === lower(place));
+    if (!inPlaceOf) return { error: `${name}: "In place of" "${place}" is not in the list` };
+    const d = readDate(o.date, noFuture, `the other answer "${text}"`);
+    if (d.error) return { error: `${name}: ${d.error}` };
+    others.push({ text, inPlaceOf, date: d.date });
+  }
+  if (others.length > MAX_OTHERS) return { error: `${name}: at most ${MAX_OTHERS} other answers for "${answer}"` };
+  if (!others.length && mode === 'required' && !relaxed) return { error: `${name}: add at least one other answer for "${answer}"` };
+  return { others };
+}
+
+/**
+ * Validates the details the JC gave for each ticked answer (`answers`, already validated): date / description
+ * (only when `dateDesc`: Follow-up answers, and remarks) and other answer rows (always, per the answer's setting).
+ * `modes` = Map(lowercase answer -> { dateMode, descriptionMode, otherMode }); answers without one have no boxes.
+ * `choices` = every answer of the list (for "In place of"). Hidden boxes keep what was saved earlier (`saved`
+ * details). `relaxed` skips the Required checks (Bulk resending sub activity answers it cannot edit).
+ * Returns { details } or { error }.
+ */
+function readDetails(raw, answers, modes, saved = [], name, { relaxed = false, noFuture = false, dateDesc = true, choices = answers } = {}) {
   if (raw !== undefined && raw !== null && !Array.isArray(raw)) return { error: `${name}: invalid answer details` };
   const given = new Map((raw || []).map((d) => [lower(clean(d?.answer)), d]));
   const before = new Map((saved || []).map((d) => [lower(d.answer), d]));
@@ -150,15 +197,14 @@ function readDetails(raw, answers, modes, saved = [], name, relaxed = false, noF
     const old = before.get(lower(answer));
     const item = given.get(lower(answer)) || {};
     let date = old?.date ?? null;
-    if ((m.dateMode || HIDDEN) !== HIDDEN) {
-      const v = item.date;
-      date = v === undefined || v === null || v === '' ? null : parseDateOnly(v);
-      if (v && !date) return { error: `${name}: invalid date for "${answer}"` };
-      if (date && noFuture && String(v).slice(0, 10) > todayString()) return { error: `${name}: the date for "${answer}" cannot be in the future` };
+    if (dateDesc && (m.dateMode || HIDDEN) !== HIDDEN) {
+      const d = readDate(item.date, noFuture, `"${answer}"`);
+      if (d.error) return { error: `${name}: ${d.error}` };
+      date = d.date;
       if (!date && m.dateMode === 'required' && !relaxed) return { error: `${name}: enter the date for "${answer}"` };
     }
     let description = old?.description || '';
-    if ((m.descriptionMode || HIDDEN) !== HIDDEN) {
+    if (dateDesc && (m.descriptionMode || HIDDEN) !== HIDDEN) {
       if (item.description !== undefined && item.description !== null && typeof item.description !== 'string') {
         return { error: `${name}: invalid description for "${answer}"` };
       }
@@ -166,7 +212,13 @@ function readDetails(raw, answers, modes, saved = [], name, relaxed = false, noF
       if (description.length > 2000) return { error: `${name}: description for "${answer}" is too long (max 2000 characters)` };
       if (!description && m.descriptionMode === 'required' && !relaxed) return { error: `${name}: enter the description for "${answer}"` };
     }
-    if (date || description) details.push({ answer, date, description });
+    let others = old?.others || [];
+    if ((m.otherMode || HIDDEN) !== HIDDEN) {
+      const o = readOthers(item.others, answer, choices, old?.others || [], m.otherMode, { name, relaxed, noFuture });
+      if (o.error) return o;
+      others = o.others;
+    }
+    if (date || description || others.length) details.push({ answer, date, description, others });
   }
   return { details };
 }
@@ -240,8 +292,9 @@ function oneAnswerError(answers, { combinable, rules }, name) {
  * Only sub activities with at least one answer ticked are stored.
  * options.keepUnchanged: skip the one-answer rule for a sub activity whose answers are exactly the saved ones
  * (used by Bulk, which cannot edit sub activity answers).
- * options.details (Follow-up): also read item.details = [{ answer, date, description }] for the ticked answers,
- * following the Super Admin's date / description setting of each answer. Without it no details are stored.
+ * item.details = [{ answer, date, description, others: [{ text, inPlaceOf, date }] }] for the ticked answers,
+ * following the Super Admin's settings of each answer: other answer rows always; date / description only with
+ * options.details (Follow-up answers, and remarks). options.noFuture (Report): no dates in the future.
  */
 export function readSubAnswers(raw, activity, previous = [], options = {}) {
   if (raw === undefined || raw === null) return { subAnswers: [] };
@@ -299,12 +352,15 @@ export function readSubAnswers(raw, activity, previous = [], options = {}) {
     if (oneErr) return { error: oneErr };
     // Keep the order the Super Admin set.
     answers.sort((a, b) => def.answers.indexOf(a) - def.answers.indexOf(b));
-    let details = [];
-    if (options.details) {
-      const d = readDetails(item.details, answers, def.modes, def.savedDetails, options.label || label(def.name), Boolean(unchanged), Boolean(options.noFuture));
-      if (d.error) return d;
-      details = d.details;
-    }
+    // Date / description only where the tab has them (options.details); other answer rows always.
+    const d = readDetails(item.details, answers, def.modes, def.savedDetails, options.label || label(def.name), {
+      relaxed: Boolean(unchanged),
+      noFuture: Boolean(options.noFuture),
+      dateDesc: Boolean(options.details),
+      choices: def.answers,
+    });
+    if (d.error) return d;
+    const details = d.details;
     subAnswers.push({ subActivity: id, name: def.name, answers, other, otherDescription, otherIssues, details });
   }
   // Same order as the activity's sub activities; ones removed later go last.
@@ -389,6 +445,7 @@ export const publicAnswers = (answers = []) =>
     combinesWith: a.combinesWith || [],
     dateMode: a.dateMode || HIDDEN,
     descriptionMode: a.descriptionMode || HIDDEN,
+    otherMode: a.otherMode || HIDDEN,
   }));
 
 /**
@@ -406,7 +463,12 @@ export function readActivityAnswers(raw, activity, previous = null, options = {}
     answers: (activity.answers || []).map((a) => a.text),
     combinable: (activity.answers || []).filter((a) => a.combinable).map((a) => a.text),
     combineRules: (activity.answers || []).filter((a) => withListOf(a)).map((a) => ({ answer: a.text, with: withListOf(a) })),
-    answerModes: (activity.answers || []).map((a) => ({ answer: a.text, dateMode: a.dateMode || HIDDEN, descriptionMode: a.descriptionMode || HIDDEN })),
+    answerModes: (activity.answers || []).map((a) => ({
+      answer: a.text,
+      dateMode: a.dateMode || HIDDEN,
+      descriptionMode: a.descriptionMode || HIDDEN,
+      otherMode: a.otherMode || HIDDEN,
+    })),
   };
   const prev = previous
     ? [{ subActivity: 'activity', name: activity.name, answers: previous.answers || [], other: previous.other, details: previous.details || [] }]
@@ -440,11 +502,20 @@ export function subAnswersRichText(list = []) {
   return { richText };
 }
 
-/** "Screening (25-12-2026): called twice" for one answer's detail. */
-const detailLine = (d) => `${d.answer}${d.date ? ` (${formatDate(d.date)})` : ''}${d.description ? `: ${d.description}` : ''}`;
+/** "Camp (in place of Screening, 25-12-2026)" for one other answer row. */
+const otherLine = (o) => `${o.text} (in place of ${o.inPlaceOf}${o.date ? `, ${formatDate(o.date)}` : ''})`;
 
 /**
- * Follow-up: the date / description of every ticked answer, one per line, e.g.
+ * "Screening (25-12-2026): called twice" for one answer's detail; its other answers are added after it,
+ * e.g. "Any other answer - other answers: Camp (in place of Screening); Rally (in place of Walk, 26-12-2026)".
+ */
+const detailLine = (d) => {
+  const base = d.date || d.description ? `${d.answer}${d.date ? ` (${formatDate(d.date)})` : ''}${d.description ? `: ${d.description}` : ''}` : d.answer;
+  return d.others?.length ? `${base} - other answers: ${d.others.map(otherLine).join('; ')}` : base;
+};
+
+/**
+ * The details of every ticked answer, one per line: date / description (Follow-up) and other answers, e.g.
  * "Screening (25-12-2026): called twice" and "Eye test - Normal (26-12-2026)". '' when there are none.
  */
 export function answerDetailsText(entry, sep = '\n') {

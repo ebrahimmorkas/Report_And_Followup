@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Plus, X } from 'lucide-react';
 import Modal from './Modal';
 import { fmtDate, toInputDate } from '../api';
 
@@ -39,21 +40,34 @@ export const activityRules = (answers = []) =>
 
 const HIDDEN = 'hidden';
 
-/** Follow-up: answer -> { dateMode, descriptionMode } (answers not in the map get no date / description box). */
-const modesOf = (list = [], key = 'answer') =>
-  new Map(list.map((m) => [m[key], { dateMode: m.dateMode || HIDDEN, descriptionMode: m.descriptionMode || HIDDEN }]));
+/**
+ * answer -> { dateMode, descriptionMode, otherMode } (answers not in the map get no boxes).
+ * `dateDesc` = false (Report answers): only the other answer rows, never a date / description box.
+ */
+const modesOf = (list = [], key = 'answer', dateDesc = true) =>
+  new Map(
+    list.map((m) => [
+      m[key],
+      {
+        dateMode: dateDesc ? m.dateMode || HIDDEN : HIDDEN,
+        descriptionMode: dateDesc ? m.descriptionMode || HIDDEN : HIDDEN,
+        otherMode: m.otherMode || HIDDEN,
+      },
+    ])
+  );
+const shows = (m) => [m?.dateMode, m?.descriptionMode, m?.otherMode].some((x) => x && x !== HIDDEN);
 
 /**
  * Sub activities to show on an entry form: the activity's current ones, plus sub activities / answers the
  * Super Admin removed later but this entry already has saved (marked "removed", still kept on save).
  */
-function definitions(subActivities = [], saved = []) {
+function definitions(subActivities = [], saved = [], dateDesc = true) {
   const defs = subActivities.map((s) => ({
     id: String(s._id),
     name: s.name,
     answers: [...s.answers],
     rules: subRules(s),
-    modes: modesOf(s.answerModes),
+    modes: modesOf(s.answerModes, 'answer', dateDesc),
     removed: new Set(),
     other: false,
   }));
@@ -75,12 +89,32 @@ function definitions(subActivities = [], saved = []) {
 }
 
 const empty = { answers: [], other: false, otherDescription: '', otherIssues: '', details: {} };
-/** Saved details [{ answer, date, description }] -> { [answer]: { date: 'YYYY-MM-DD', description } }. */
+/**
+ * Saved details [{ answer, date, description, others }] ->
+ * { [answer]: { date: 'YYYY-MM-DD', description, others: [{ text, inPlaceOf, date }] } }.
+ */
 export const toDetailState = (list = []) =>
-  Object.fromEntries((list || []).map((d) => [d.answer, { date: toInputDate(d.date), description: d.description || '' }]));
+  Object.fromEntries(
+    (list || []).map((d) => [
+      d.answer,
+      {
+        date: toInputDate(d.date),
+        description: d.description || '',
+        others: (d.others || []).map((o) => ({ text: o.text || '', inPlaceOf: o.inPlaceOf || '', date: toInputDate(o.date) })),
+      },
+    ])
+  );
+/** Other answer rows with something filled in (empty rows are not sent). */
+const filledOthers = (rows = []) =>
+  rows.map((o) => ({ text: (o.text || '').trim(), inPlaceOf: o.inPlaceOf || '', date: o.date || '' })).filter((o) => o.text || o.inPlaceOf || o.date);
 /** Detail state of the ticked answers -> request body. */
 export const toDetailBody = (answers, details = {}) =>
-  answers.map((answer) => ({ answer, date: details[answer]?.date || '', description: details[answer]?.description || '' }));
+  answers.map((answer) => ({
+    answer,
+    date: details[answer]?.date || '',
+    description: details[answer]?.description || '',
+    others: filledOthers(details[answer]?.others),
+  }));
 const toOne = (s) => ({
   answers: [...(s.answers || [])],
   other: Boolean(s.other),
@@ -141,7 +175,7 @@ const withTitle = (a, answers, rules) => {
  * are tick boxes that can go with any answer. A legacy "Other" (with Description + Issues) is shown only when
  * this entry already had it.
  */
-function AnswerCard({ title, badge, answers, rules = makeRules(), modes = new Map(), removed = new Set(), showOther = false, value, onChange, maxDate }) {
+function AnswerCard({ title, badge, answers, rules = makeRules(), modes = new Map(), removed = new Set(), showOther = false, value, onChange, maxDate, otherDateLabel }) {
   const v = { ...empty, ...value };
   const update = (patch) => onChange({ ...v, ...patch });
   const normal = answers.filter((a) => !rules.has(a));
@@ -190,7 +224,15 @@ function AnswerCard({ title, badge, answers, rules = makeRules(), modes = new Ma
           </label>
         </div>
       )}
-      <AnswerDetailsInput answers={v.answers} modes={modes} value={v.details || {}} onChange={(details) => update({ details })} maxDate={maxDate} />
+      <AnswerDetailsInput
+        answers={v.answers}
+        choices={answers}
+        modes={modes}
+        value={v.details || {}}
+        onChange={(details) => update({ details })}
+        maxDate={maxDate}
+        otherDateLabel={otherDateLabel}
+      />
       {tooMany && (
         <p className="mt-2 text-xs text-amber-700">
           This entry has answers ticked from before that cannot be picked together now. Click an answer to keep it and drop
@@ -215,16 +257,116 @@ function AnswerCard({ title, badge, answers, rules = makeRules(), modes = new Ma
 
 const optional = <span className="font-normal text-slate-400">(optional)</span>;
 
+const BLANK_OTHER = { text: '', inPlaceOf: '', date: '' };
+
 /**
- * Follow-up: a date and / or description box for each ticked answer whose settings show them
- * (set by the Super Admin per answer: required / optional / hidden).
+ * Other answers typed for one ticked answer: rows of [other answer][In place of (another answer of the same
+ * list, required)][date, optional] plus "Add more". An empty row is always shown to start with.
+ * Shown with its In place of answer, but never counted as that answer.
  */
-export function AnswerDetailsInput({ answers, modes, value, onChange, compact = false, disabled = false, maxDate }) {
-  const shown = answers
-    .map((a) => ({ answer: a, ...(modes.get(a) || {}) }))
-    .filter((m) => (m.dateMode && m.dateMode !== HIDDEN) || (m.descriptionMode && m.descriptionMode !== HIDDEN));
+function OthersInput({ answer, mode, choices, rows, onChange, compact = false, dateLabel = 'Planned date', maxDate }) {
+  const list = rows?.length ? rows : [BLANK_OTHER];
+  const places = choices.filter((a) => a !== answer);
+  // Saved In place of answers the Super Admin removed later stay pickable.
+  for (const o of list) if (o.inPlaceOf && !places.includes(o.inPlaceOf)) places.push(o.inPlaceOf);
+  const set = (i, patch) => onChange(list.map((o, j) => (j === i ? { ...o, ...patch } : o)));
+  const remove = (i) => onChange(list.filter((_, j) => j !== i));
+  const filled = (o) => Boolean(o.text || o.inPlaceOf || o.date);
+  const need = (o, i) => (mode === 'required' && i === 0) || filled(o);
+  const small = compact ? '!py-1 text-xs' : '';
+  return (
+    <div className={compact ? 'mt-1 space-y-1' : 'space-y-2'}>
+      {!compact && (
+        <div className="text-xs text-slate-500">
+          Other answer{mode === 'required' ? ' *' : ''} <span className="text-slate-400">({mode === 'required' ? 'at least one' : 'optional'}; pick what it is in place of)</span>
+        </div>
+      )}
+      {list.map((o, i) => (
+        <div key={i} className={compact ? 'space-y-1 rounded border border-dashed border-slate-200 p-1' : 'grid gap-2 sm:grid-cols-[1fr_12rem_10rem_auto] sm:items-center'}>
+          <input
+            className={`input ${small}`}
+            maxLength={200}
+            placeholder={`Other answer${need(o, i) ? ' *' : ''}`}
+            aria-label={`Other answer for ${answer}`}
+            value={o.text}
+            required={need(o, i)}
+            onChange={(e) => set(i, { text: e.target.value })}
+          />
+          <select
+            className={`input ${small}`}
+            aria-label={`In place of (other answer ${i + 1} for ${answer})`}
+            value={o.inPlaceOf}
+            required={need(o, i)}
+            onChange={(e) => set(i, { inPlaceOf: e.target.value })}
+          >
+            <option value="">In place of{need(o, i) ? ' *' : ''}</option>
+            {places.map((a) => (
+              <option key={a} value={a}>{a}</option>
+            ))}
+          </select>
+          <div className="flex items-center gap-1">
+            <input
+              type="date"
+              max={maxDate}
+              className={`input ${small}`}
+              title={`${dateLabel} (optional)`}
+              aria-label={`${dateLabel} (optional)`}
+              value={o.date}
+              onChange={(e) => set(i, { date: e.target.value })}
+            />
+            {compact && (list.length > 1 || filled(o)) && (
+              <button type="button" className="shrink-0 rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600" title="Remove" onClick={() => remove(i)}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {!compact && (
+            <button
+              type="button"
+              className="justify-self-start rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:invisible"
+              title="Remove this other answer"
+              disabled={list.length === 1 && !filled(o)}
+              onClick={() => remove(i)}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      ))}
+      <button
+        type="button"
+        className={`inline-flex items-center gap-1 font-medium text-brand-600 hover:underline ${compact ? 'text-xs' : 'text-sm'}`}
+        onClick={() => onChange([...list, { ...BLANK_OTHER }])}
+        disabled={list.length >= 20}
+      >
+        <Plus className={compact ? 'h-3 w-3' : 'h-4 w-4'} /> Add more
+      </button>
+    </div>
+  );
+}
+
+/**
+ * For each ticked answer whose settings show them (set by the Super Admin per answer: required / optional /
+ * hidden): a date and / or description box (Follow-up answers, and remarks), and other answer rows.
+ * `choices` = every answer of the list (for "In place of").
+ */
+export function AnswerDetailsInput({ answers, choices = answers, modes, value, onChange, compact = false, disabled = false, maxDate, otherDateLabel = 'Planned date' }) {
+  const shown = answers.map((a) => ({ answer: a, ...(modes?.get(a) || {}) })).filter(shows);
   if (!shown.length) return null;
-  const set = (answer, patch) => onChange({ ...value, [answer]: { date: '', description: '', ...value[answer], ...patch } });
+  const set = (answer, patch) => onChange({ ...value, [answer]: { date: '', description: '', others: [], ...value[answer], ...patch } });
+  const others = (m, d) =>
+    m.otherMode && m.otherMode !== HIDDEN ? (
+      <OthersInput
+        answer={m.answer}
+        mode={m.otherMode}
+        choices={choices}
+        rows={d.others}
+        onChange={(rows) => set(m.answer, { others: rows })}
+        compact={compact}
+        dateLabel={otherDateLabel}
+        maxDate={maxDate}
+      />
+    ) : null;
   return (
     <fieldset disabled={disabled} className={compact ? 'mt-1 space-y-1' : 'mt-3 space-y-2 border-t border-slate-100 pt-2'}>
       {shown.map((m) => {
@@ -257,11 +399,21 @@ export function AnswerDetailsInput({ answers, modes, value, onChange, compact = 
                   onChange={(e) => set(m.answer, { description: e.target.value })}
                 />
               )}
+              {others(m, d)}
+            </div>
+          );
+        }
+        if (!hasDate && !hasDesc) {
+          return (
+            <div key={m.answer}>
+              <div className="mb-1 text-sm font-medium text-slate-700">{m.answer}</div>
+              {others(m, d)}
             </div>
           );
         }
         return (
-          <div key={m.answer} className="grid gap-2 sm:grid-cols-[10rem_11rem_1fr] sm:items-start">
+          <div key={m.answer} className="space-y-2">
+          <div className="grid gap-2 sm:grid-cols-[10rem_11rem_1fr] sm:items-start">
             <div className="pt-1 text-sm font-medium text-slate-700">{m.answer}</div>
             {hasDate ? (
               <div>
@@ -292,14 +444,16 @@ export function AnswerDetailsInput({ answers, modes, value, onChange, compact = 
               </div>
             )}
           </div>
+          {others(m, d)}
+          </div>
         );
       })}
     </fieldset>
   );
 }
 
-/** Date / description modes of the activity's own answers (Follow-up). */
-export const activityAnswerModes = (activity) => modesOf(activity?.answers || [], 'text');
+/** Modes of the activity's own answers; `dateDesc` = false (Report): only other answer rows. */
+export const activityAnswerModes = (activity, dateDesc = true) => modesOf(activity?.answers || [], 'text', dateDesc);
 
 /** The activity's own answers as { answers, rules, removed } for an answer list. */
 export function activityAnswerDefs(activity, saved = null) {
@@ -313,7 +467,7 @@ export function activityAnswerDefs(activity, saved = null) {
  * activity has predefined answers, or this entry already has some saved. JCs never see the answer descriptions.
  * @param {{ activity: any, saved?: any, value: object, onChange: (v: object) => void }} props
  */
-export function ActivityAnswersInput({ activity, saved = null, value, onChange, withDetails = false, title = 'Answers', noun = 'answer', maxDate }) {
+export function ActivityAnswersInput({ activity, saved = null, value, onChange, withDetails = false, title = 'Answers', noun = 'answer', maxDate, otherDateLabel }) {
   const { answers, rules, removed } = activityAnswerDefs(activity, saved);
   if (!answers.length && !saved?.other) return null;
   return (
@@ -325,12 +479,13 @@ export function ActivityAnswersInput({ activity, saved = null, value, onChange, 
       <AnswerCard
         answers={answers}
         rules={rules}
-        modes={withDetails ? activityAnswerModes(activity) : undefined}
+        modes={activityAnswerModes(activity, withDetails)}
         removed={removed}
         showOther={Boolean(saved?.other)}
         value={value}
         onChange={onChange}
         maxDate={maxDate}
+        otherDateLabel={otherDateLabel}
       />
     </div>
   );
@@ -340,9 +495,9 @@ export function ActivityAnswersInput({ activity, saved = null, value, onChange, 
  * JC input: for each sub activity, pick one answer plus any combinable ones (all optional).
  * @param {{ subActivities: any[], saved?: any[], value: object, onChange: (v: object) => void }} props
  */
-export function SubAnswersInput({ subActivities, saved = [], value, onChange, withDetails = false, title = 'Sub activities', noun = 'answer', maxDate }) {
+export function SubAnswersInput({ subActivities, saved = [], value, onChange, withDetails = false, title = 'Sub activities', noun = 'answer', maxDate, otherDateLabel }) {
   // Sub activities without any answer (e.g. remarks only on some) are left out, unless this entry has saved ones.
-  const defs = definitions(subActivities, saved).filter((d) => d.answers.length || d.other);
+  const defs = definitions(subActivities, saved, withDetails).filter((d) => d.answers.length || d.other);
   if (!defs.length) return null;
   return (
     <div>
@@ -358,12 +513,13 @@ export function SubAnswersInput({ subActivities, saved = [], value, onChange, wi
             badge={d.gone ? 'removed from list' : ''}
             answers={d.answers}
             rules={d.rules}
-            modes={withDetails ? d.modes : undefined}
+            modes={d.modes}
             removed={d.removed}
             showOther={d.other}
             value={value[d.id]}
             onChange={(v) => onChange({ ...value, [d.id]: v })}
             maxDate={maxDate}
+            otherDateLabel={otherDateLabel}
           />
         ))}
       </div>
@@ -389,6 +545,17 @@ function AnswerView({ title, a }) {
               <span className="font-medium">{d.answer}</span>
               {d.date && <span className="ml-2 text-slate-500">{fmtDate(d.date)}</span>}
               {d.description && <div className="whitespace-pre-wrap break-words text-slate-600">{d.description}</div>}
+              {(d.others || []).length > 0 && (
+                <ul className="mt-1 space-y-0.5">
+                  {d.others.map((o, i) => (
+                    <li key={i} className="text-slate-700">
+                      <span className="badge bg-amber-50 text-amber-700">{o.text}</span>
+                      <span className="ml-1 text-xs text-slate-500">in place of</span> <span className="font-medium">{o.inPlaceOf}</span>
+                      {o.date && <span className="ml-2 text-xs text-slate-500">{fmtDate(o.date)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           ))}
         </div>
@@ -476,7 +643,9 @@ export function SubAnswersLink({ item }) {
 export function answersSummaryText(item) {
   const line = (answer, details = []) => {
     const d = details.find((x) => x.answer === answer);
-    return `${answer}${d?.date ? ` (${fmtDate(d.date)})` : ''}${d?.description ? `: ${d.description}` : ''}`;
+    const base = `${answer}${d?.date ? ` (${fmtDate(d.date)})` : ''}${d?.description ? `: ${d.description}` : ''}`;
+    const others = (d?.others || []).map((o) => `${o.text} (in place of ${o.inPlaceOf}${o.date ? `, ${fmtDate(o.date)}` : ''})`);
+    return others.length ? `${base} - other answers: ${others.join('; ')}` : base;
   };
   const lines = (item?.activityAnswers?.answers || []).map((a) => line(a, item.activityAnswers.details));
   for (const s of item?.subAnswers || []) for (const a of s.answers || []) lines.push(`${s.name} - ${line(a, s.details)}`);
@@ -511,7 +680,7 @@ export function remarkView(activity) {
  * JC input for an entry's remarks: the activity's remarks and each sub activity's remarks.
  * `value` = { main, sub } form state (toActivityAnswerState / toAnswerState shapes).
  */
-export function RemarksInput({ activity, saved = null, value, onChange, maxDate }) {
+export function RemarksInput({ activity, saved = null, value, onChange, maxDate, otherDateLabel }) {
   const view = remarkView(activity);
   return (
     <>
@@ -524,6 +693,7 @@ export function RemarksInput({ activity, saved = null, value, onChange, maxDate 
         title="Remarks"
         noun="remark"
         maxDate={maxDate}
+        otherDateLabel={otherDateLabel}
       />
       <SubAnswersInput
         subActivities={view.subActivities}
@@ -534,6 +704,7 @@ export function RemarksInput({ activity, saved = null, value, onChange, maxDate 
         title="Sub activity remarks"
         noun="remark"
         maxDate={maxDate}
+        otherDateLabel={otherDateLabel}
       />
     </>
   );

@@ -19,8 +19,10 @@ const newGroup = (g = {}) => ({
   combinable: [...(g.combinable || [])],
   // Combinable answer -> answers it goes with (missing = goes with all, also answers added later).
   combineRules: Object.fromEntries((g.combineRules || []).map((r) => [r.answer, [...(r.with || [])]])),
-  // answer -> { dateMode, descriptionMode } (missing = both hidden).
-  answerModes: Object.fromEntries((g.answerModes || []).map((m) => [m.answer, { dateMode: m.dateMode, descriptionMode: m.descriptionMode }])),
+  // answer -> { dateMode, descriptionMode, otherMode } (missing = all hidden).
+  answerModes: Object.fromEntries(
+    (g.answerModes || []).map((m) => [m.answer, { dateMode: m.dateMode, descriptionMode: m.descriptionMode, otherMode: m.otherMode || 'hidden' }])
+  ),
   draft: '',
   draftCombinable: false,
 });
@@ -256,6 +258,8 @@ const newAnswer = (a = {}) => ({
   // Follow-up: the JC's own date / description box for this answer.
   dateMode: a.dateMode || 'hidden',
   descriptionMode: a.descriptionMode || 'hidden',
+  // Report and Follow-up: other answer rows (in place of another answer) when this answer is ticked.
+  otherMode: a.otherMode || 'hidden',
 });
 
 /** Saved activity answers -> editor rows; combine lists (saved as texts) point to the rows' keys. */
@@ -271,13 +275,14 @@ function answerRows(saved = []) {
 
 /** Editor rows -> request body (combine lists as answer texts; null = goes with all). */
 const answerBody = (rows) =>
-  rows.map(({ _id, text, description, combinable, combinesWith, dateMode, descriptionMode }) => ({
+  rows.map(({ _id, text, description, combinable, combinesWith, dateMode, descriptionMode, otherMode }) => ({
     _id,
     text,
     description,
     combinable,
     dateMode,
     descriptionMode,
+    otherMode,
     combinesWith: combinable && combinesWith ? rows.filter((r) => combinesWith.includes(r.key)).map((r) => r.text.trim()) : null,
   }));
 
@@ -516,21 +521,31 @@ function TextBoxRules({ form, answers, value, onChange }) {
   );
 }
 
-const HIDDEN_PAIR = { dateMode: 'hidden', descriptionMode: 'hidden' };
+const HIDDEN_MODES = { dateMode: 'hidden', descriptionMode: 'hidden', otherMode: 'hidden' };
+const DETAIL_FIELDS = [
+  ['dateMode', 'Date'],
+  ['descriptionMode', 'Description'],
+];
+/** Other answer rows: text + "In place of" (another answer of the same list) + optional date, with "Add more". */
+const OTHER_FIELD = ['otherMode', 'Other answer']; // label: "Other remark" for remarks
+const OTHER_HINT =
+  'Other answer: when the JC ticks it, they type other answers, each "in place of" another answer of this list (required), with an optional date, and can add more. Shown with its In place of answer, never counted as it.';
 
-/** Two Required / Optional / Hidden selects (date, description) for one answer. */
-function AnswerModeRow({ label, value = HIDDEN_PAIR, onChange }) {
-  const on = value.dateMode !== 'hidden' || value.descriptionMode !== 'hidden';
+/** Required / Optional / Hidden selects (date, description, other answer: as `fields` lists) for one answer. */
+function AnswerModeRow({ label, value, onChange, fields }) {
+  const v = { ...HIDDEN_MODES, ...value };
+  const on = fields.some(([key]) => v[key] !== 'hidden');
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <span className={`min-w-0 flex-1 truncate ${on ? 'font-medium text-slate-800' : 'text-slate-600'}`} title={label}>{label}</span>
-      {[['dateMode', 'Date'], ['descriptionMode', 'Description']].map(([key, text]) => (
+      {fields.map(([key, text]) => (
         <label key={key} className="flex items-center gap-1.5 text-xs text-slate-500">
           {text}
           <select
-            className={`input !w-32 !py-1 ${value[key] !== 'hidden' ? 'border-brand-400' : ''}`}
-            value={value[key]}
-            onChange={(e) => onChange({ ...value, [key]: e.target.value })}
+            className={`input !w-32 !py-1 ${v[key] !== 'hidden' ? 'border-brand-400' : ''}`}
+            value={v[key]}
+            title={key === 'otherMode' ? OTHER_HINT : undefined}
+            onChange={(e) => onChange({ ...v, [key]: e.target.value })}
           >
             {Object.entries(MODE_LABEL).map(([m, l]) => (
               <option key={m} value={m}>{l}</option>
@@ -544,10 +559,12 @@ function AnswerModeRow({ label, value = HIDDEN_PAIR, onChange }) {
 
 /**
  * For each answer (or remark: group 'remarks') of the activity and its sub activities, whether the JC gets
- * a date box and a description box for it when it is ticked. Hidden by default.
- * Answers: Follow-up only. Remarks: Follow-up and Report.
+ * a date box, a description box and other answer rows for it when it is ticked. Hidden by default.
+ * Answers: date / description in Follow-up only (`dateDesc`), other answers in both. Remarks: all, both tabs.
  */
-function AnswerDetailRules({ answers, subs, onAnswers, onSubs, group = null, title, noun = 'answer' }) {
+function AnswerDetailRules({ answers, subs, onAnswers, onSubs, group = null, title, noun = 'answer', dateDesc = true }) {
+  const other = [OTHER_FIELD[0], `Other ${noun}`];
+  const fields = dateDesc ? [...DETAIL_FIELDS, other] : [other];
   const named = answers.filter((a) => a.text.trim());
   const g = (s) => (group ? s[group] : s);
   const setModes = (s, a, v) => {
@@ -562,8 +579,11 @@ function AnswerDetailRules({ answers, subs, onAnswers, onSubs, group = null, tit
       <div className="mb-2">
         <div className="text-sm font-medium text-slate-700">{title}</div>
         <div className="text-xs text-slate-500">
-          When the JC ticks a{noun === 'answer' ? 'n' : ''} {noun}, they can get its own date box and description box. Hidden = no box
-          for that {noun} (anything already saved for it is kept).
+          When the JC ticks a{noun === 'answer' ? 'n' : ''} {noun}, they can get {dateDesc ? 'its own date box and description box, and ' : ''}
+          “Other {noun}” rows: a typed {noun} “in place of” another {noun} of the same list (required), an optional date, and “Add
+          more”. Use it e.g. on a{noun === 'answer' ? 'n' : ''} “Any other {noun}” {noun}. Hidden = nothing for that {noun} (anything already
+          saved for it is kept).
+          {!dateDesc && ' Date and description per answer are available when the activity is on Follow-up.'}
         </div>
       </div>
       <div className="space-y-3">
@@ -574,7 +594,8 @@ function AnswerDetailRules({ answers, subs, onAnswers, onSubs, group = null, tit
               <AnswerModeRow
                 key={a.key}
                 label={a.text.trim()}
-                value={{ dateMode: a.dateMode, descriptionMode: a.descriptionMode }}
+                fields={fields}
+                value={{ dateMode: a.dateMode, descriptionMode: a.descriptionMode, otherMode: a.otherMode }}
                 onChange={(v) => onAnswers(answers.map((x) => (x.key === a.key ? { ...x, ...v } : x)))}
               />
             ))}
@@ -587,6 +608,7 @@ function AnswerDetailRules({ answers, subs, onAnswers, onSubs, group = null, tit
               <AnswerModeRow
                 key={a}
                 label={a}
+                fields={fields}
                 value={g(s).answerModes[a]}
                 onChange={(v) => onSubs(subs.map((x) => (x.key === s.key ? setModes(x, a, v) : x)))}
               />
@@ -720,9 +742,14 @@ function ActivityForm({ initial, onSaved, onCancel }) {
       <AnswerEditor list={answers} onChange={setAnswers} />
       <TextBoxRules form={form} answers={answers} value={textRules} onChange={setTextRules} />
       <SubActivityEditor list={subs} onChange={setSubs} />
-      {form.showInFollowUp && (
-        <AnswerDetailRules answers={answers} subs={subs} onAnswers={setAnswers} onSubs={setSubs} title="Date and description for each answer (Follow-up)" />
-      )}
+      <AnswerDetailRules
+        answers={answers}
+        subs={subs}
+        onAnswers={setAnswers}
+        onSubs={setSubs}
+        dateDesc={form.showInFollowUp}
+        title={form.showInFollowUp ? 'Date, description (Follow-up) and other answer (Report and Follow-up) for each answer' : 'Other answer for each answer'}
+      />
       <AnswerEditor list={remarks} onChange={setRemarks} noun="remark" title="Remarks (optional)" placeholder="Remark, e.g. Venue booked" />
       <AnswerDetailRules
         answers={remarks}
@@ -731,7 +758,7 @@ function ActivityForm({ initial, onSaved, onCancel }) {
         onSubs={setSubs}
         group="remarks"
         noun="remark"
-        title="Date and description for each remark (Report and Follow-up)"
+        title="Date, description and other remark for each remark (Report and Follow-up)"
       />
       <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
         <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>

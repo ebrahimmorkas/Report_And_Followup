@@ -87,6 +87,8 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
 
   const jamaats = useJamaats(jamiat, { activeOnly: true });
   const maxDate = cfg.noFutureDate ? todayInput() : undefined;
+  // Date of each other answer row (in place of another answer): Report = done on (no future), Follow-up = planned.
+  const otherDateLabel = cfg.noFutureDate ? 'Date' : 'Planned date';
 
   // Auto-select when the JC has only one Jamiat.
   useEffect(() => {
@@ -228,6 +230,8 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
           value={mainState}
           onChange={setMainState}
           withDetails={Boolean(cfg.answerDetails)}
+          maxDate={maxDate}
+          otherDateLabel={otherDateLabel}
         />
       )}
 
@@ -238,10 +242,12 @@ export default function EntryForm({ kind, initial, prefill, onSaved, onCancel })
           value={subState}
           onChange={setSubState}
           withDetails={Boolean(cfg.answerDetails)}
+          maxDate={maxDate}
+          otherDateLabel={otherDateLabel}
         />
       )}
 
-      {selected && <RemarksInput activity={selected} saved={sameAsSaved ? initial : null} value={remarkState} onChange={setRemarkState} maxDate={maxDate} />}
+      {selected && <RemarksInput activity={selected} saved={sameAsSaved ? initial : null} value={remarkState} onChange={setRemarkState} maxDate={maxDate} otherDateLabel={otherDateLabel} />}
 
       {textBoxes.length > 0 && (
         <div className={`grid gap-4 ${textBoxes.length > 1 ? 'sm:grid-cols-2' : ''}`}>
