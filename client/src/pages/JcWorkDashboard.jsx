@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, download, qs } from '../api';
+import { api, download, fmtDate, qs } from '../api';
 import Modal from '../components/Modal';
 import { DarkGlow } from '../components/Layout';
 import { Avatar } from '../components/RichTable';
@@ -15,6 +15,14 @@ import {
   REFRESH_MS,
   seriesColor,
 } from './dashboardShared';
+
+/** Which days to count. Today is worked out by the server (app timezone), so it also moves on at midnight. */
+const PERIODS = [
+  { key: 'today', label: 'Today' },
+  { key: 'date', label: 'Particular date' },
+  { key: 'range', label: 'Date range' },
+  { key: 'all', label: 'All days' },
+];
 
 /** One JC's count per answer, with the remarks of those same records inside each answer (so nothing is counted twice). */
 function JcModal({ jc, sections, onClose }) {
@@ -72,6 +80,8 @@ function JcModal({ jc, sections, onClose }) {
 export default function JcWorkDashboard() {
   const { token } = useParams();
   const [jamiat, setJamiat] = useState('');
+  const [period, setPeriod] = useState('today');
+  const [day, setDay] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [data, setData] = useState(null);
@@ -80,7 +90,8 @@ export default function JcWorkDashboard() {
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
   const base = `/public/dashboard/${token}/jc-dashboard`;
-  const query = qs({ jamiat, from, to });
+  const dates = { today: { day: 'today' }, date: { day: day || 'today' }, range: { from, to }, all: {} }[period];
+  const query = qs({ jamiat, ...dates });
 
   const load = useCallback(async () => {
     const id = ++latest.current; // an older, slower answer must not replace the one for the current filters
@@ -115,6 +126,13 @@ export default function JcWorkDashboard() {
   if (!data) return <DashboardPlaceholder error={error} />;
 
   const open = data.jcs.find((j) => j._id === openId);
+  const periodText =
+    period === 'today' ? `Today, ${fmtDate(data.today)}`
+    : period === 'date' ? fmtDate(day || data.today)
+    : period === 'range' && from && to ? `${fmtDate(from)} to ${fmtDate(to)}`
+    : period === 'range' && from ? `From ${fmtDate(from)}`
+    : period === 'range' && to ? `Up to ${fmtDate(to)}`
+    : 'All days';
   const onDownload = async () => {
     setBusy(true);
     try {
@@ -140,20 +158,41 @@ export default function JcWorkDashboard() {
           <div>
             <div className="text-sm font-medium text-slate-500">Records created or edited by all JCs</div>
             <div className="text-4xl font-bold tabular-nums tracking-tight text-slate-900">{data.total}</div>
+            <div className="text-xs text-slate-500">{periodText}</div>
           </div>
           <div className="flex flex-wrap items-end gap-3">
-            <label className="block text-xs text-slate-600">
-              Start date
-              <input type="date" className="input mt-0.5 w-full" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
-            </label>
-            <label className="block text-xs text-slate-600">
-              End date
-              <input type="date" className="input mt-0.5 w-full" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
-            </label>
-            {(from || to) && (
-              <button type="button" className="btn-secondary" onClick={() => (setFrom(''), setTo(''))}>
-                Clear dates
-              </button>
+            <div role="group" aria-label="Days to count" className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+              {PERIODS.map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  aria-pressed={period === p.key}
+                  onClick={() => setPeriod(p.key)}
+                  className={`cursor-pointer rounded-lg px-3 py-2 text-sm font-medium transition ${
+                    period === p.key ? 'bg-surface text-brand-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            {period === 'date' && (
+              <label className="block text-xs text-slate-600">
+                Date
+                <input type="date" className="input mt-0.5 w-full" value={day || data.today} max={data.today} onChange={(e) => setDay(e.target.value)} />
+              </label>
+            )}
+            {period === 'range' && (
+              <>
+                <label className="block text-xs text-slate-600">
+                  Start date
+                  <input type="date" className="input mt-0.5 w-full" value={from} max={to || data.today} onChange={(e) => setFrom(e.target.value)} />
+                </label>
+                <label className="block text-xs text-slate-600">
+                  End date
+                  <input type="date" className="input mt-0.5 w-full" value={to} min={from || undefined} max={data.today} onChange={(e) => setTo(e.target.value)} />
+                </label>
+              </>
             )}
             <button type="button" className="btn-primary inline-flex items-center gap-1.5" disabled={busy} onClick={onDownload}>
               <DownloadIcon /> {busy ? 'Preparing…' : 'Download Excel'}

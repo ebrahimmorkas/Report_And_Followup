@@ -422,9 +422,12 @@ router.get('/:token/jc-work', async (req, res) => {
  * Only live records of active Jamaats count (as on the total count dashboard); Super Admin saves do not.
  * Breakdown: every counted pair is in exactly one answer group (the answers its record has now, joined when there
  * are several) and, inside it, in exactly one remark row. So groups add up to the count, and remarks to their group.
+ * Dates (inclusive): day = one date or 'today' (today in the app timezone), or from / to; none = all dates.
  * Returns { error } for bad dates.
  */
-async function jcWorkData(ctx, query) {
+async function jcWorkData(ctx, params) {
+  const day = params.day === 'today' ? todayString() : params.day;
+  const query = day ? { from: day, to: day } : params;
   const from = query.from ? parseDateOnly(query.from) : null;
   const to = query.to ? parseDateOnly(query.to) : null;
   if ((query.from && !from) || (query.to && !to)) return { error: 'Invalid date' };
@@ -540,6 +543,7 @@ router.get('/:token/jc-dashboard', async (req, res) => {
     sections: d.sections,
     jcs: d.jcs,
     total: d.total,
+    today: todayString(),
     updatedAt: new Date(),
   });
 });
@@ -549,7 +553,8 @@ router.get('/:token/jc-dashboard/export', async (req, res) => {
   const d = await loadJcWork(req, res);
   if (!d) return;
   const range =
-    d.from && d.to ? `from ${formatDate(d.from)} to ${formatDate(d.to)}`
+    d.from && d.to && +d.from === +d.to ? `on ${formatDate(d.from)}`
+    : d.from && d.to ? `from ${formatDate(d.from)} to ${formatDate(d.to)}`
     : d.from ? `on or after ${formatDate(d.from)}`
     : d.to ? `on or before ${formatDate(d.to)}`
     : 'on all dates';
