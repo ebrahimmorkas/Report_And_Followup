@@ -12,6 +12,7 @@ import Activities from './pages/admin/Activities';
 import Masters from './pages/admin/Masters';
 import AuditLog from './pages/admin/AuditLog';
 import PublicDashboard from './pages/PublicDashboard';
+import JcWorkDashboard from './pages/JcWorkDashboard';
 import EntriesBulk from './pages/EntriesBulk';
 import Settings from './pages/admin/Settings';
 import JcWork from './pages/admin/JcWork';
@@ -30,8 +31,9 @@ export default function App() {
 
   return (
     <Routes>
-      {/* Public activity dashboard: no login, opened from the link the Super Admin shares. */}
+      {/* Public activity dashboards: no login, opened from the link the Super Admin shares. */}
       <Route path="/dashboard/:token" element={<PublicDashboard />} />
+      <Route path="/dashboard/:token/jc-work" element={<JcWorkDashboard />} />
       <Route path="/login" element={!loading && user ? <Navigate to="/" replace /> : <Login />} />
       <Route
         element={

@@ -831,7 +831,7 @@ function DashboardLink({ activity, onChanged }) {
       <Alert>{error}</Alert>
       <p className="text-slate-600">
         Anyone with this link can see the dashboard of <b>{a.name}</b> (counts of each answer, Jamiat-wise table and
-        Excel downloads) without logging in. Answer descriptions are shown there.
+        Excel downloads) and its JC work dashboard (JC names with their counts) without logging in. Answer descriptions are shown there.
       </p>
       {!a.dashboardToken ? (
         <button className="btn-primary" disabled={busy} onClick={() => act('new')}>Make dashboard link</button>
