@@ -12,7 +12,7 @@ import { activityLabel, categoryFilter, entryCategory, NOT_DELETED } from '../mo
 import { attachEditedAt, audit, recordHistory } from '../utils/audit.js';
 import { publicAnswers, readActivityAnswers, readRemarks, readSubAnswers } from '../utils/subActivities.js';
 import { applyTextFieldRules } from '../utils/fieldRules.js';
-import { isMovedEntry, movedActivityIds, notMovedFilter } from '../utils/moved.js';
+import { isMovedEntry, jcEntryFilter, movedActivityIds } from '../utils/moved.js';
 import { can, canInJamiat, canReadActivityIn, getAccess, scopeFilter, visibleJamiats } from '../utils/access.js';
 
 export const ENTRY_POPULATE = [
@@ -212,8 +212,8 @@ export function createEntryRouter(cfg) {
       const access = await accessOf(req);
       if (jamiat && !visibleJamiats(access).includes(String(jamiat))) return null;
       and.push(scopeFilter(access, 'read'));
-      // Follow-ups of activities moved to Report are shown only in "Ready for Report".
-      if (module === 'followup') and.push(notMovedFilter(await movedActivityIds()));
+      // Not shown: inactive activities, and follow-ups of moved activities (only in "Ready for Report").
+      and.push(await jcEntryFilter(module));
     }
     if (jamiat) filter.jamiat = jamiat;
     if (jamaat) filter.jamaat = jamaat;
@@ -262,6 +262,7 @@ export function createEntryRouter(cfg) {
 
     if (custom.length > 100) return { error: 'New activity name is too long (max 100 characters)' };
     const listed = await Activity.findOne({ name: custom }).collation({ locale: 'en', strength: 2 }).lean();
+    if (listed && !listed.isActive) return { error: 'This activity name cannot be used. Please contact the Super Admin.' };
     if (listed) return { error: `"${listed.name}" is already in the activity list. Select it from the dropdown instead.` };
     if (!CATEGORIES.includes(body.customCategory)) return { error: 'Select a category for the new activity' };
 
@@ -400,9 +401,8 @@ export function createEntryRouter(cfg) {
   async function findOwned(req, perm) {
     if (!isValidId(req.params.id)) return null;
     const access = await accessOf(req);
-    const and = [{ _id: req.params.id, ...NOT_DELETED }, scopeFilter(access, perm)];
-    // Follow-ups of moved activities can only be moved from "Ready for Report", not edited or deleted.
-    if (module === 'followup') and.push(notMovedFilter(await movedActivityIds()));
+    // Entries hidden from JCs (inactive activities, moved follow-ups) cannot be edited or deleted either.
+    const and = [{ _id: req.params.id, ...NOT_DELETED }, scopeFilter(access, perm), await jcEntryFilter(module)];
     return cfg.Model.findOne({ $and: and });
   }
 
@@ -419,9 +419,9 @@ export function createEntryRouter(cfg) {
     for (const val of [activity, jamiat, jamaat]) {
       if (val && !isValidId(val)) return { error: 'Invalid filters' };
     }
-    const act = await Activity.findOne({ _id: activity, [cfg.activityFlag]: true }).lean();
-    if (!act) return { error: 'Activity not found' };
     const isJC = req.user.role !== ROLES.SUPER_ADMIN;
+    const act = await Activity.findOne({ _id: activity, [cfg.activityFlag]: true, ...(isJC && { isActive: true }) }).lean();
+    if (!act) return { error: 'Activity not found' };
     if (isJC && module === 'followup' && (await movedActivityIds()).some((id) => String(id) === String(act._id))) {
       return { error: 'This activity has been moved to Report. Its follow-ups are in "Ready for Report".' };
     }
@@ -779,8 +779,7 @@ export function createEntryRouter(cfg) {
     if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Entry not found' });
     const and = [{ _id: req.params.id }];
     if (req.user.role !== ROLES.SUPER_ADMIN) {
-      and.push(NOT_DELETED, scopeFilter(await accessOf(req), 'read'));
-      if (module === 'followup') and.push(notMovedFilter(await movedActivityIds()));
+      and.push(NOT_DELETED, scopeFilter(await accessOf(req), 'read'), await jcEntryFilter(module));
     }
     const exists = await cfg.Model.exists({ $and: and });
     if (!exists) return res.status(404).json({ message: 'Entry not found' });

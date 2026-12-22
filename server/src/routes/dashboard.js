@@ -47,10 +47,10 @@ const labelOf = (v) => (v === OTHER ? 'Other' : isRemark(v) ? `Remark ${v.slice(
 const LAYOUTS = ['all', 'filled-sheets', 'filled-single'];
 const NOT_AVAILABLE = 'This dashboard link is not valid or has been turned off. Please ask for a new link.';
 
-/** The activity of a link that is turned on, or null. */
+/** The activity of a link that is turned on, or null (also null while the activity is inactive). */
 async function activityOf(token) {
   if (typeof token !== 'string' || !/^[\w-]{20,64}$/.test(token)) return null;
-  return Activity.findOne({ dashboardToken: token, dashboardEnabled: true }).lean();
+  return Activity.findOne({ dashboardToken: token, dashboardEnabled: true, isActive: true }).lean();
 }
 
 /** Active Jamiats (or the chosen one) and their active Jamaats. Returns null for a bad Jamiat id. */

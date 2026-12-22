@@ -16,6 +16,19 @@ export const movedFilter = (ids) => ({
 /** The opposite of movedFilter. */
 export const notMovedFilter = (ids) => ({ $nor: [movedFilter(ids)] });
 
+/**
+ * Filter for the entries a JC may see in one module ('report' | 'followup'). Left out:
+ *  - entries of inactive activities (and new activities done in place of one), until reactivated;
+ *  - follow-ups of moved activities (shown only in "Ready for Report").
+ */
+export async function jcEntryFilter(module) {
+  const [inactive, moved] = await Promise.all([
+    Activity.find({ isActive: { $ne: true } }).distinct('_id'),
+    module === 'followup' ? movedActivityIds() : [],
+  ]);
+  return notMovedFilter([...inactive, ...moved]);
+}
+
 /** True if an entry payload (activity / customActivity / inPlaceOf ids) belongs to a moved activity. */
 export function isMovedEntry(ids, doc) {
   const set = new Set(ids.map(String));

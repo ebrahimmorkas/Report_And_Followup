@@ -98,7 +98,8 @@ function FillRing({ showReport, showFollowUp }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!activity && activities.length) setActivity(activities[0]._id);
+    // Also when the chosen activity is no longer listed (e.g. it was just made inactive).
+    if (activities.length && !activities.some((a) => a._id === activity)) setActivity(activities[0]._id);
   }, [activities, activity]);
 
   const load = useCallback(() => {
