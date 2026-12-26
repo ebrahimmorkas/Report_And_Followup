@@ -25,6 +25,8 @@ import FollowUp from './models/FollowUp.js';
 import AuditLog from './models/AuditLog.js';
 import auditRoutes from './routes/audit.js';
 import jcWorkRoutes from './routes/jcWork.js';
+import ratingRoutes from './routes/ratings.js';
+import publicRatingRoutes from './routes/publicRatings.js';
 import { backfillEntries } from './models/entryActivity.js';
 import { startKeepAlive } from './utils/keepAlive.js';
 import { initRealtime } from './utils/realtime.js';
@@ -63,6 +65,8 @@ const app = express();
 // Render alone = 1; Vercel (forwarding /api) + Render = 2.
 app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
 app.use(helmet());
+// Ratings for other websites: no login, GET only. Before the app's own CORS rules, as any site may read it.
+app.use('/api/public/ratings', publicRatingRoutes);
 if (process.env.CLIENT_ORIGIN) {
   app.use(cors({ origin: process.env.CLIENT_ORIGIN.split(','), credentials: true }));
 }
@@ -86,6 +90,7 @@ app.use('/api/reports', requireAuth, requireShown('report'), reportRoutes);
 app.use('/api/followups', requireAuth, requireShown('followup'), followUpRoutes);
 app.use('/api/ready-for-report', requireAuth, requireRole(ROLES.JC), requireShown('ready'), readyForReportRoutes);
 app.use('/api/settings', requireAuth, settingsRoutes);
+app.use('/api/ratings', requireAuth, ratingRoutes);
 app.use('/api/hifz', requireAuth, hifzRoutes);
 app.use('/api/audit', requireAuth, requireRole(ROLES.SUPER_ADMIN), auditRoutes);
 app.use('/api/jc-work', requireAuth, requireRole(ROLES.SUPER_ADMIN), jcWorkRoutes);

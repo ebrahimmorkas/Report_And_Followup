@@ -69,6 +69,19 @@ In production the cookie is `Secure`, so serve the app over HTTPS.
 - **Website:** Vercel project with root `client` (Vite). `client/vercel.json` forwards `/api/*` to Render, so the
   site and API share one address and the HttpOnly login cookie works. If the Render address changes, update it there.
 
+## JC ratings
+
+Monthly rating of each JC out of 100 = `100 × calls ÷ (daily target × working days)`, at most 100.
+
+- **Calls** = Jamaats the JC worked on per day (any activity; the same Jamaat on the same day is 1 call), Follow-up calls + Report calls.
+- **Working days** = days of the month, up to today in the current month, without Sundays and the days the Super Admin removed (with a reason).
+- **Daily target** is set by the Super Admin on the Ratings page (default 10 calls, from Follow-up, Report or both). A change applies to every month, also past ones.
+
+JCs see only their own rating. For other websites there is an open endpoint (no login, GET only, any origin, 60 requests a minute per IP):
+`GET /api/public/ratings?month=YYYY-MM` (default: the current month) →
+`{ month, final, workingDays, ratings: [{ id, name, followUpCalls, reportCalls, calls, target, rating, outOf }] }`.
+`final` is false while the month is running; `rating` is null while the month has no working day yet.
+
 ## Hifz-us-Sehhat app integration
 
 The Saifee Hifz-us-Sehhat app sends cases to the portal; JCs tick **Uploaded / Disbursed / Repaid** and add remarks.

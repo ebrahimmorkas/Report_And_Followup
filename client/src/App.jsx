@@ -16,6 +16,7 @@ import JcWorkDashboard from './pages/JcWorkDashboard';
 import EntriesBulk from './pages/EntriesBulk';
 import Settings from './pages/admin/Settings';
 import JcWork from './pages/admin/JcWork';
+import Ratings from './pages/Ratings';
 
 function RequireAuth({ children, adminOnly }) {
   const { user, loading, isAdmin } = useAuth();
@@ -50,6 +51,7 @@ export default function App() {
         <Route path="report/bulk" element={<EntriesBulk kind="report" key="report-bulk" />} />
         <Route path="ready-for-report" element={<ReadyForReport />} />
         <Route path="hifz-us-sehhat" element={<HifzUsSehhat />} />
+        <Route path="ratings" element={<Ratings />} />
         <Route path="change-password" element={<ChangePassword />} />
         <Route path="admin/users" element={<RequireAuth adminOnly><Users /></RequireAuth>} />
         <Route path="admin/activities" element={<RequireAuth adminOnly><Activities /></RequireAuth>} />

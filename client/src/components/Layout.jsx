@@ -17,6 +17,7 @@ import {
   Plus,
   ScrollText,
   Settings,
+  Star,
   Sun,
   Users,
   X,
@@ -123,6 +124,7 @@ export default function Layout() {
         ...(showFollowUp ? [{ to: '/follow-up', label: 'Follow-up', icon: CalendarClock }] : []),
         ...(showReady ? [{ to: '/ready-for-report', label: 'Ready for Report', icon: ClipboardCheck, count: readyCount }] : []),
         ...(isAdmin || hifz.hasAccess ? [{ to: '/hifz-us-sehhat', label: 'Hifz Us Sehhat', icon: HeartPulse }] : []),
+        { to: '/ratings', label: isAdmin ? 'Ratings' : 'My Rating', icon: Star },
       ],
     },
     ...(isAdmin
